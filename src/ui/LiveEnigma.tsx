@@ -172,20 +172,22 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
     if (input && input.length === 1) {
       const upper = input.toUpperCase();
       const isLetter = upper >= 'A' && upper <= 'Z';
-      const trace = machine.traceChar(upper);
-
-      setPlaintext((p) => p + input);
-      setCiphertext((c) => c + trace.output);
-      setWindows(machine.windows);
-      setStepped(trace.stepped);
 
       if (isLetter) {
+        const trace = machine.traceChar(upper);
+        setPlaintext((p) => p + input);
+        setCiphertext((c) => c + trace.output);
+        setWindows(machine.windows);
+        setStepped(trace.stepped);
         animate(trace);
       } else {
-        // Non-letter: show it, but no path animation (steps are empty).
-        clearTimer();
-        setCurrentTrace(trace);
-        setRevealedSteps(0);
+        // Non-letter (space, punctuation): passes through unchanged and does
+        // NOT advance the rotors — so leave the machine state and the current
+        // signal-path view exactly as they are, just append the character to
+        // the buffers. (Overwriting currentTrace with the empty non-letter
+        // trace would blank the rotor bank / path / lamp — the bug we avoid.)
+        setPlaintext((p) => p + input);
+        setCiphertext((c) => c + input);
       }
     }
   });
