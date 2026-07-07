@@ -70,7 +70,7 @@ enigma <command> [text] [flags]
 | `--positions` | `-p` | `<letters>` | `AAA` | Grundstellung / start position, e.g. `"AAA"`. |
 | `--rings` | `-g` | `<letters>` | `AAA` | Ringstellung / ring setting, e.g. `"AAA"`. |
 | `--plugboard` | `-k` | `<pairs>` | none | Steckerbrett pairs, e.g. `"AB CD EF"`. |
-| `--speed` | `-s` | `<ms>` | ~90 | Animation step delay in ms (animate mode). |
+| `--speed` | `-s` | `<multiplier>` | `1` | Animation speed (animate mode): `1` = normal, `2` = twice as fast, `0.5` = half speed. |
 | `--key-file` | | `<path>` | | Load settings from a JSON key sheet. |
 | `--preset` | | `<name>` | | Use a named preset: `default`, `kriegsmarine`, `demo`. |
 
@@ -132,7 +132,7 @@ $ enigma animate A \
     --rotors II,IV,V --reflector C --positions ABC --rings DEF --plugboard "AB CD EF"
 ```
 
-`animate` shows the electrical journey of each keypress in real time — the rotors spin (watch the middle/right windows advance **before** the signal flows), the pressed key lights on the keyboard, the current passes through the plugboard, right-to-left through the three rotors into the reflector, back left-to-right out through the rotors, through the plugboard again, and finally the lamp glows on the lampboard. Use `--speed` to slow it down or speed it up.
+`animate` shows the electrical journey of each keypress in real time — the rotors spin (watch the middle/right windows advance **before** the signal flows), the pressed key lights on the keyboard, the current passes through the plugboard, right-to-left through the three rotors into the reflector, back left-to-right out through the rotors, through the plugboard again, and finally the lamp glows on the lampboard. Use `--speed` to slow it down or speed it up (`--speed 0.5` for half speed, `--speed 3` for 3× faster).
 
 Illustrative frame (your terminal renders this with colour and motion):
 

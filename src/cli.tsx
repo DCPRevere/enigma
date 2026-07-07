@@ -41,7 +41,8 @@ const helpText = `
     -p, --positions  Grundstellung / start windows, e.g. "AAA".
     -g, --rings      Ringstellung letters, e.g. "AAA".
     -k, --plugboard  Plugboard pairs, e.g. "AB CD EF".
-    -s, --speed      Animation speed in ms per step (animate only, default 90).
+    -s, --speed      Animation speed multiplier (animate only): 1 = normal,
+                     2 = twice as fast, 0.5 = half speed. Default 1.
         --key-file   Load settings from a JSON key file.
         --preset     Named preset: ${listPresets().join(', ')}.
     -h, --help       Show this help.
@@ -54,7 +55,7 @@ const helpText = `
     $ enigma "HELLO WORLD"
     $ enigma -r "II IV V" -u B -p ENI -k "EN IG MA" "ATTACK AT DAWN"
     $ echo "SECRET" | enigma --preset kriegsmarine
-    $ enigma animate "HELLO" --speed 60
+    $ enigma animate "HELLO" --speed 2      ${dim('# twice as fast')}
     $ enigma random
     $ enigma --key-file mykey.json -p QEP "QMJID MZAVI"    ${dim('# recover a message')}
 `;
@@ -205,7 +206,17 @@ function runAnimate(config: MachineConfig, text: string): void {
     fail(err instanceof Error ? err.message : String(err));
   }
 
-  const speedMs = cli.flags.speed ?? 90;
+  // --speed is a true speed multiplier: 1 = normal, 2 = twice as fast, 0.5 =
+  // half speed. Internally the animation is driven by a per-step delay, so we
+  // invert: delay = BASE / speed. Clamp the delay to a legible floor so very
+  // large speeds don't render an imperceptible blur.
+  const BASE_DELAY_MS = 90;
+  const MIN_DELAY_MS = 8;
+  const speed = cli.flags.speed ?? 1;
+  if (speed <= 0 || !Number.isFinite(speed)) {
+    fail(`--speed must be a positive number (1 = normal, 2 = twice as fast). Got "${speed}".`);
+  }
+  const speedMs = Math.max(MIN_DELAY_MS, BASE_DELAY_MS / speed);
   const { unmount, waitUntilExit } = render(
     <AnimatedEnigma
       config={config}
