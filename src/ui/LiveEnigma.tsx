@@ -1,0 +1,301 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Text, useApp, useInput } from 'ink';
+import { THEME } from './theme.js';
+import RotorBank from './RotorBank.js';
+import SignalPath from './SignalPath.js';
+import Lampboard from './Lampboard.js';
+import { EnigmaMachine, type MachineConfig, type Trace } from '../core/machine.js';
+
+export interface LiveEnigmaProps {
+  config: MachineConfig;
+  /** Per-step reveal delay for the animation of the LAST keypress; default 200. */
+  speedMs?: number;
+  onExit?: (transcript: { plaintext: string; ciphertext: string }) => void;
+}
+
+/**
+ * Derive which rotor index (left→right) the signal is currently passing
+ * through from a trace step's label ('Rotor III' etc). Returns null if the
+ * current step is not inside a rotor. (Copied to keep LiveEnigma self-contained.)
+ */
+function activeRotorIndex(
+  rotorNames: string[],
+  label: string | undefined,
+): number | null {
+  if (!label || !label.startsWith('Rotor ')) return null;
+  const name = label.slice('Rotor '.length);
+  const idx = rotorNames.indexOf(name);
+  return idx >= 0 ? idx : null;
+}
+
+/**
+ * Interactive, type-into-it live Enigma. Builds the machine ONCE and mutates it
+ * as real keystrokes arrive. Each letter advances the rotors, appends to the
+ * plaintext/ciphertext buffers, and animates that keypress's signal path
+ * step-by-step. Backspace rebuilds the machine from the original config and
+ * replays the remaining plaintext so the stateful rotor positions stay correct.
+ */
+const LiveEnigma: React.FC<LiveEnigmaProps> = ({
+  config,
+  speedMs = 200,
+  onExit,
+}) => {
+  const { exit } = useApp();
+
+  // Build the machine once. If the config is invalid, capture the error.
+  const initial = useMemo(() => {
+    try {
+      return {
+        machine: new EnigmaMachine(config),
+        error: null as string | null,
+      };
+    } catch (e) {
+      return { machine: null, error: (e as Error).message };
+    }
+  }, [config]);
+
+  // Authoritative live machine lives in a ref (mutated across keystrokes).
+  const machineRef = useRef<EnigmaMachine | null>(initial.machine);
+  const error = initial.error;
+
+  const rotorNames = useMemo(
+    () => (initial.machine ? initial.machine.rotors.map((r) => r.spec.name) : []),
+    [initial.machine],
+  );
+  const ringChars = useMemo(
+    () => (initial.machine ? initial.machine.snapshot().rings : ''),
+    [initial.machine],
+  );
+  const reflectorName = initial.machine ? initial.machine.reflector.name : config.reflector;
+
+  // Buffers and the current trace to display.
+  const [plaintext, setPlaintext] = useState('');
+  const [ciphertext, setCiphertext] = useState('');
+  const [currentTrace, setCurrentTrace] = useState<Trace | null>(null);
+  const [revealedSteps, setRevealedSteps] = useState(0);
+  // Window/stepped state to render (mirrors the live machine).
+  const [windows, setWindows] = useState(initial.machine ? initial.machine.windows : '');
+  const [stepped, setStepped] = useState<boolean[]>(
+    rotorNames.map(() => false),
+  );
+
+  // Animation timer + mounted guard. A single active timer at a time; starting
+  // a new key clears the old one (snap-to-complete, no backlog).
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  // Latest plaintext, read synchronously inside keystroke handling for rebuilds.
+  const plaintextRef = useRef('');
+  plaintextRef.current = plaintext;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
+    };
+  }, []);
+
+  const clearTimer = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
+
+  /** Animate a fresh letter trace from step 0 up to trace.steps.length. */
+  const animate = (trace: Trace) => {
+    clearTimer();
+    setCurrentTrace(trace);
+    setRevealedSteps(0);
+    const total = trace.steps.length;
+    if (total === 0) return;
+
+    let rv = 0;
+    const tick = () => {
+      if (!mountedRef.current) return;
+      rv += 1;
+      setRevealedSteps(rv);
+      if (rv < total) {
+        timerRef.current = setTimeout(tick, speedMs);
+      } else {
+        timerRef.current = null;
+      }
+    };
+    timerRef.current = setTimeout(tick, speedMs);
+  };
+
+  useInput((input, key) => {
+    // Quit: q, Escape, or Ctrl-C.
+    if (key.escape || (key.ctrl && input === 'c') || input === 'q') {
+      clearTimer();
+      onExit?.({ plaintext: plaintextRef.current, ciphertext });
+      exit();
+      return;
+    }
+
+    const machine = machineRef.current;
+    if (!machine) return;
+
+    if (key.backspace || key.delete) {
+      // Rebuild from the ORIGINAL config and replay the remaining plaintext.
+      const nextPlain = plaintextRef.current.slice(0, -1);
+      let rebuilt: EnigmaMachine;
+      try {
+        rebuilt = new EnigmaMachine(config);
+      } catch {
+        return;
+      }
+      const nextCipher = rebuilt.encode(nextPlain);
+      machineRef.current = rebuilt;
+
+      // Recompute a static trace for the last remaining char (no animation).
+      clearTimer();
+      let lastTrace: Trace | null = null;
+      if (nextPlain.length > 0) {
+        // Replay to get the last char's trace with correct pre-state.
+        const replay = new EnigmaMachine(config);
+        for (let i = 0; i < nextPlain.length - 1; i++) {
+          replay.encodeChar(nextPlain[i]);
+        }
+        lastTrace = replay.traceChar(nextPlain[nextPlain.length - 1]);
+      }
+
+      setPlaintext(nextPlain);
+      setCiphertext(nextCipher);
+      setCurrentTrace(lastTrace);
+      setRevealedSteps(lastTrace ? lastTrace.steps.length : 0);
+      setWindows(rebuilt.windows);
+      setStepped(lastTrace ? lastTrace.stepped : rotorNames.map(() => false));
+      return;
+    }
+
+    // A single printable character.
+    if (input && input.length === 1) {
+      const upper = input.toUpperCase();
+      const isLetter = upper >= 'A' && upper <= 'Z';
+      const trace = machine.traceChar(upper);
+
+      setPlaintext((p) => p + input);
+      setCiphertext((c) => c + trace.output);
+      setWindows(machine.windows);
+      setStepped(trace.stepped);
+
+      if (isLetter) {
+        animate(trace);
+      } else {
+        // Non-letter: show it, but no path animation (steps are empty).
+        clearTimer();
+        setCurrentTrace(trace);
+        setRevealedSteps(0);
+      }
+    }
+  });
+
+  if (error) {
+    return (
+      <Box borderStyle="round" borderColor={THEME.input} paddingX={1} flexDirection="column">
+        <Text color={THEME.input} bold>
+          Configuration error
+        </Text>
+        <Text color={THEME.text}>{error}</Text>
+        <Text color={THEME.textDim}>press q or Esc to quit</Text>
+      </Box>
+    );
+  }
+
+  const displayRevealed = currentTrace
+    ? Math.min(revealedSteps, currentTrace.steps.length)
+    : 0;
+  const currentStep =
+    currentTrace && displayRevealed > 0
+      ? currentTrace.steps[displayRevealed - 1]
+      : undefined;
+
+  const activeIndex = activeRotorIndex(rotorNames, currentStep?.label);
+  const reflectorActive = currentStep?.stage === 'reflector';
+  const litLamp =
+    currentTrace &&
+    currentTrace.steps.length > 0 &&
+    displayRevealed >= currentTrace.steps.length
+      ? currentTrace.output
+      : null;
+
+  return (
+    <Box flexDirection="column">
+      {/* Header */}
+      <Box
+        borderStyle="double"
+        borderColor={THEME.brass}
+        paddingX={1}
+        flexDirection="column"
+      >
+        <Text color={THEME.amber} bold>
+          ENIGMA M3 · LIVE
+        </Text>
+        <Text color={THEME.textDim}>
+          {'Rotors '}
+          <Text color={THEME.text}>{rotorNames.join(' · ')}</Text>
+          {'   Reflector '}
+          <Text color={THEME.reflector}>{`UKW-${reflectorName}`}</Text>
+          {'   Rings '}
+          <Text color={THEME.text}>{ringChars}</Text>
+        </Text>
+        <Text color={THEME.textDim}>
+          type to encrypt · Backspace to undo · q or Esc to quit
+        </Text>
+      </Box>
+
+      <RotorBank
+        rotorNames={rotorNames}
+        windows={windows}
+        reflectorName={reflectorName}
+        ringChars={ringChars}
+        stepped={stepped}
+        activeIndex={activeIndex}
+        reflectorActive={reflectorActive}
+      />
+
+      {currentTrace && currentTrace.steps.length > 0 ? (
+        <SignalPath trace={currentTrace} revealedSteps={displayRevealed} />
+      ) : (
+        <Box paddingX={1}>
+          <Text color={THEME.textDim}>press a key…</Text>
+        </Box>
+      )}
+
+      <Lampboard lit={litLamp} />
+
+      {/* Plaintext buffer */}
+      <Box
+        borderStyle="round"
+        borderColor={THEME.input}
+        paddingX={1}
+        flexDirection="column"
+      >
+        <Text color={THEME.input} bold>
+          {' PLAINTEXT '}
+        </Text>
+        <Text color={THEME.text} wrap="wrap">
+          {plaintext}
+          <Text color={THEME.glow}>▉</Text>
+        </Text>
+      </Box>
+
+      {/* Ciphertext buffer */}
+      <Box
+        borderStyle="round"
+        borderColor={THEME.output}
+        paddingX={1}
+        flexDirection="column"
+      >
+        <Text color={THEME.output} bold>
+          {' CIPHERTEXT '}
+        </Text>
+        <Text color={THEME.text} wrap="wrap">
+          {ciphertext}
+        </Text>
+      </Box>
+    </Box>
+  );
+};
+
+export default LiveEnigma;

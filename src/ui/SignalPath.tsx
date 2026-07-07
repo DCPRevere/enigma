@@ -38,6 +38,64 @@ function layerTiming(steps: Trace['steps'], layer: TraceLayer): LayerTiming {
 }
 
 /**
+ * A compact strip listing the plugboard's wired pairs (A↔B C↔D …), wrapping
+ * gracefully for up to 13 pairs. The pair the current keypress actually used is
+ * lit hot once its forward (or return) plug step is revealed; all others stay
+ * dim. The forward pass used a plug only when forwardIn !== forwardOut, the
+ * return pass only when returnIn !== returnOut — a signal that entered on an
+ * unplugged letter passes straight through and lights nothing here.
+ */
+const PlugboardPairs: React.FC<{
+  layer: TraceLayer;
+  forwardLit: boolean;
+  returnLit: boolean;
+}> = ({ layer, forwardLit, returnLit }) => {
+  const pairs = layer.pairs ?? [];
+
+  if (pairs.length === 0) {
+    return (
+      <Box paddingLeft={2}>
+        <Text color={THEME.textDim}>plugboard: (no pairs — straight through)</Text>
+      </Box>
+    );
+  }
+
+  // The unordered letter-set the used pair connects, if a plug was actually
+  // traversed on this key (and its step has been revealed).
+  const forwardUsed =
+    forwardLit && layer.forwardIn !== layer.forwardOut
+      ? new Set([toChar(layer.forwardIn), toChar(layer.forwardOut)])
+      : null;
+  const returnUsed =
+    returnLit && layer.returnIn !== layer.returnOut
+      ? new Set([toChar(layer.returnIn), toChar(layer.returnOut)])
+      : null;
+
+  const isHot = (a: string, b: string): boolean =>
+    (forwardUsed != null && forwardUsed.has(a) && forwardUsed.has(b)) ||
+    (returnUsed != null && returnUsed.has(a) && returnUsed.has(b));
+
+  return (
+    <Box paddingLeft={2} flexWrap="wrap">
+      <Text color={THEME.textDim}>plugboard:</Text>
+      {pairs.map(([a, b]) => {
+        const hot = isHot(a, b);
+        return (
+          <Text
+            key={`${a}${b}`}
+            color={hot ? THEME.glowHot : THEME.textDim}
+            bold={hot}
+            backgroundColor={hot ? THEME.litBg : undefined}
+          >
+            {`  ${a}↔${b}`}
+          </Text>
+        );
+      })}
+    </Box>
+  );
+};
+
+/**
  * Visualises a Trace as a vertical stack of full 26-letter substitution tables
  * — one per layer in physical order — with the reflector shown as the
  * turnaround between the downward (forward) and upward (return) passes. Each
@@ -118,22 +176,30 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
         const title = layer.kind === 'plugboard' ? 'Plugboard' : `Rotor ${layer.label}`;
         const subtitle =
           layer.kind === 'plugboard'
-            ? `straight-through except wired pairs   (${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)})`
+            ? `${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)}`
             : `window ${layer.window}   (${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)}  back ${toChar(layer.returnIn)} ▸ ${toChar(layer.returnOut)})`;
 
         return (
-          <LayerMap
-            key={i}
-            title={title}
-            subtitle={subtitle}
-            inRow={ALPHABET}
-            outRow={layer.map.map(toChar).join('')}
-            forwardCol={forwardLit ? layer.forwardIn : null}
-            returnCol={returnLit ? layer.returnOut : null}
-            forwardHot={forwardHot}
-            returnHot={returnHot}
-            dimmed={!forwardLit}
-          />
+          <React.Fragment key={i}>
+            <LayerMap
+              title={title}
+              subtitle={subtitle}
+              inRow={ALPHABET}
+              outRow={layer.map.map(toChar).join('')}
+              forwardCol={forwardLit ? layer.forwardIn : null}
+              returnCol={returnLit ? layer.returnOut : null}
+              forwardHot={forwardHot}
+              returnHot={returnHot}
+              dimmed={!forwardLit}
+            />
+            {layer.kind === 'plugboard' ? (
+              <PlugboardPairs
+                layer={layer}
+                forwardLit={forwardLit}
+                returnLit={returnLit}
+              />
+            ) : null}
+          </React.Fragment>
         );
       })}
 

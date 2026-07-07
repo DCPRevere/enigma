@@ -68,6 +68,11 @@ export interface TraceLayer {
   returnIn: number;
   /** Return pass: contact leaving toward the keyboard/lamp. */
   returnOut: number;
+  /**
+   * For the plugboard only: the wired letter pairs, e.g. [['A','B'],['C','D']].
+   * Lets a UI draw the crossing wires explicitly. Undefined for rotors.
+   */
+  pairs?: ReadonlyArray<readonly [string, string]>;
 }
 
 /** The complete, ordered signal path for a single keypress. */
@@ -297,6 +302,7 @@ export class EnigmaMachine {
       forwardOut: steps[pfo].contact,
       returnIn: steps[pri - 1].contact,
       returnOut: steps[pri].contact,
+      pairs: this.plugboard.pairs.map(([a, b]) => [a, b] as const),
     });
 
     // Rotors, physical order right→left (the order the forward pass visits them).

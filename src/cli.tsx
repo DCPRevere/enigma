@@ -18,6 +18,7 @@ import {
   type RawSettings,
 } from './cli/config.js';
 import AnimatedEnigma from './ui/AnimatedEnigma.js';
+import LiveEnigma from './ui/LiveEnigma.js';
 
 const helpText = `
   ${dim('Enigma M3')} — a historically accurate Enigma machine on the command line.
@@ -32,6 +33,7 @@ const helpText = `
   ${bold('Commands')}
     ${dim('(none)')}             Encrypt/decrypt the given text or stdin ${dim('(default)')}.
     animate, anim      Encrypt with a step-by-step animated signal path (TTY only).
+    live               Interactive: type and watch each keypress flow through the machine (TTY only).
     random             Generate and print a random valid key sheet.
     help               Show this help.
 
@@ -56,6 +58,7 @@ const helpText = `
     $ enigma -r "II IV V" -u B -p ENI -k "EN IG MA" "ATTACK AT DAWN"
     $ echo "SECRET" | enigma --preset kriegsmarine
     $ enigma animate "HELLO" --speed 2      ${dim('# twice as fast')}
+    $ enigma live
     $ enigma random
     $ enigma --key-file mykey.json -p QEP "QMJID MZAVI"    ${dim('# recover a message')}
 `;
@@ -189,6 +192,23 @@ function runEncode(config: MachineConfig, text: string): void {
   process.stdout.write(cipher + '\n');
 }
 
+/**
+ * Convert the --speed multiplier into a per-step delay in ms, shared by the
+ * animate and live commands. --speed is a true speed multiplier: 1 = normal,
+ * 2 = twice as fast, 0.5 = half speed. Internally the animation is driven by a
+ * per-step delay, so we invert: delay = BASE / speed. Clamp to a legible floor
+ * so very large speeds don't render an imperceptible blur.
+ */
+function resolveSpeedMs(): number {
+  const BASE_DELAY_MS = 200;
+  const MIN_DELAY_MS = 8;
+  const speed = cli.flags.speed ?? 1;
+  if (speed <= 0 || !Number.isFinite(speed)) {
+    fail(`--speed must be a positive number (1 = normal, 2 = twice as fast). Got "${speed}".`);
+  }
+  return Math.max(MIN_DELAY_MS, BASE_DELAY_MS / speed);
+}
+
 /** animate: render the ink UI; fall back to plain encode when not a TTY. */
 function runAnimate(config: MachineConfig, text: string): void {
   if (!process.stdout.isTTY) {
@@ -206,17 +226,7 @@ function runAnimate(config: MachineConfig, text: string): void {
     fail(err instanceof Error ? err.message : String(err));
   }
 
-  // --speed is a true speed multiplier: 1 = normal, 2 = twice as fast, 0.5 =
-  // half speed. Internally the animation is driven by a per-step delay, so we
-  // invert: delay = BASE / speed. Clamp the delay to a legible floor so very
-  // large speeds don't render an imperceptible blur.
-  const BASE_DELAY_MS = 200;
-  const MIN_DELAY_MS = 8;
-  const speed = cli.flags.speed ?? 1;
-  if (speed <= 0 || !Number.isFinite(speed)) {
-    fail(`--speed must be a positive number (1 = normal, 2 = twice as fast). Got "${speed}".`);
-  }
-  const speedMs = Math.max(MIN_DELAY_MS, BASE_DELAY_MS / speed);
+  const speedMs = resolveSpeedMs();
   const { unmount, waitUntilExit } = render(
     <AnimatedEnigma
       config={config}
@@ -226,6 +236,35 @@ function runAnimate(config: MachineConfig, text: string): void {
       onDone={(result) => {
         unmount();
         process.stdout.write(result + '\n');
+      }}
+    />,
+  );
+
+  waitUntilExit().then(() => process.exit(0));
+}
+
+/** live: render the interactive ink UI. Requires a TTY (you type into it). */
+function runLive(config: MachineConfig): void {
+  if (!process.stdout.isTTY) {
+    fail('live mode needs an interactive terminal');
+  }
+
+  // Validate the config eagerly so config errors are friendly, not React noise.
+  try {
+    new EnigmaMachine(config);
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+  }
+
+  const speedMs = resolveSpeedMs();
+  const { unmount, waitUntilExit } = render(
+    <LiveEnigma
+      config={config}
+      speedMs={speedMs}
+      onExit={({ plaintext, ciphertext }) => {
+        unmount();
+        process.stdout.write(`in:  ${plaintext}\n`);
+        process.stdout.write(`out: ${ciphertext}\n`);
       }}
     />,
   );
@@ -263,7 +302,7 @@ function runRandom(): void {
 }
 
 /** The subcommands that consume the first positional token. */
-const COMMANDS = new Set(['help', 'random', 'animate', 'anim']);
+const COMMANDS = new Set(['help', 'random', 'animate', 'anim', 'live']);
 
 async function main(): Promise<void> {
   const first = cli.input[0]?.toLowerCase();
@@ -280,6 +319,12 @@ async function main(): Promise<void> {
 
   if (command === 'random') {
     runRandom();
+    return;
+  }
+
+  // live takes NO text argument: type into it interactively.
+  if (command === 'live') {
+    runLive(buildConfig());
     return;
   }
 

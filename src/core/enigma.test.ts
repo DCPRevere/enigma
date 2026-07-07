@@ -249,3 +249,23 @@ test('12. trace.layers is empty for non-letter input', () => {
   assert.deepEqual(t.layers, []);
   assert.deepEqual(t.steps, []);
 });
+
+test('13. plugboard layer exposes its wired pairs; rotors do not', () => {
+  const m = make({ rotors: ['I', 'II', 'III'], reflector: 'B', plugboard: 'AB CD EF' });
+  const t = m.traceChar('A');
+  const plug = t.layers.find((l) => l.kind === 'plugboard');
+  assert.ok(plug, 'plugboard layer present');
+  assert.deepEqual(plug!.pairs, [
+    ['A', 'B'],
+    ['C', 'D'],
+    ['E', 'F'],
+  ]);
+  // rotors carry no pairs
+  for (const rotor of t.layers.filter((l) => l.kind === 'rotor')) {
+    assert.equal(rotor.pairs, undefined);
+  }
+  // no-plugboard machine -> empty pairs array (not undefined)
+  const bare = make({ rotors: ['I', 'II', 'III'], reflector: 'B' });
+  const bp = bare.traceChar('A').layers.find((l) => l.kind === 'plugboard');
+  assert.deepEqual(bp!.pairs, []);
+});
