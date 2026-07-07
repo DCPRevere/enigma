@@ -1,0 +1,233 @@
+# enigma
+
+A faithful, historically accurate **Enigma M3** in your terminal — the cipher machine that scrambled Wehrmacht and Kriegsmarine traffic through the Second World War, rebuilt in TypeScript and rendered with [ink](https://github.com/vadimdemedes/ink).
+
+This is a complete M3: rotors **I–VIII**, reflectors **B** and **C** (Umkehrwalze), the ring settings (Ringstellung), the plugboard (Steckerbrett), and — crucially — the correct **double-stepping anomaly** of the middle rotor. Like the real machine it is **self-reciprocal**: the same settings that encrypt a message decrypt it. Wirings are verified against Wikipedia and the Crypto Museum.
+
+```
+$ enigma enc HELLOWORLD
+ILBDAAMTAZ
+
+$ enigma dec ILBDAAMTAZ
+HELLOWORLD
+```
+
+---
+
+## Install & quick start
+
+### Build and run
+
+```bash
+npm install
+npm run build          # tsc -> dist/
+./dist/cli.js enc HELLOWORLD
+```
+
+### Dev usage (no build step)
+
+```bash
+npm run dev -- enc HELLOWORLD
+# or directly:
+npx tsx src/cli.tsx enc HELLOWORLD
+```
+
+Once built, if installed as a bin the tool is simply `enigma`. All examples below use `enigma`; substitute `npx tsx src/cli.tsx` (or `npm run dev --`) while developing.
+
+You can also pipe text in on stdin:
+
+```bash
+echo "ATTACK AT DAWN" | enigma enc
+```
+
+---
+
+## Usage
+
+```
+enigma <command> [text] [flags]
+```
+
+### Commands
+
+| Command | Alias | Description |
+| --- | --- | --- |
+| `enigma enc <text>` | `encode` | Encrypt `text`. |
+| `enigma dec <text>` | `decode` | Decrypt `text`. Identical operation to `enc` — Enigma is reciprocal. |
+| `enigma animate <text>` | | Encrypt with the full animated signal-path visualization. |
+| `enigma random` | | Print a random valid machine setting (a key sheet). |
+| `echo "text" \| enigma enc` | | Read from stdin when no `text` argument is given. |
+
+### Flags
+
+| Flag | Short | Argument | Default | Description |
+| --- | --- | --- | --- | --- |
+| `--rotors` | `-r` | `<list>` | `I,II,III` | Rotors left→right, chosen from `I`–`VIII`, e.g. `"I,II,III"`. |
+| `--reflector` | `-u` | `<B\|C>` | `B` | Reflector (Umkehrwalze). |
+| `--positions` | `-p` | `<letters>` | `AAA` | Grundstellung / start position, e.g. `"AAA"`. |
+| `--rings` | `-g` | `<letters>` | `AAA` | Ringstellung / ring setting, e.g. `"AAA"`. |
+| `--plugboard` | `-k` | `<pairs>` | none | Steckerbrett pairs, e.g. `"AB CD EF"`. |
+| `--speed` | `-s` | `<ms>` | ~90 | Animation step delay in ms (animate mode). |
+| `--key-file` | | `<path>` | | Load settings from a JSON key sheet. |
+| `--preset` | | `<name>` | | Use a named preset: `default`, `kriegsmarine`, `demo`. |
+
+Non-letter characters (spaces, digits, punctuation) pass through unchanged and, faithfully, do **not** advance the rotors — just as an operator would simply not press a key.
+
+The number of letters in `--positions` and `--rings` must match the number of rotors, or the machine reports a friendly error. The same goes for unknown or duplicated rotors, an unknown reflector, and malformed or self-connecting plugboard pairs.
+
+---
+
+## Examples
+
+### Round trip: encrypt, then decrypt to recover
+
+Because the machine is reciprocal, feeding the ciphertext back through the **same settings** returns the plaintext.
+
+```bash
+$ enigma enc HELLOWORLD
+ILBDAAMTAZ
+
+$ enigma dec ILBDAAMTAZ
+HELLOWORLD
+```
+
+Both directions use the default machine (`-r I,II,III -u B -p AAA -g AAA`, no plugboard), so they cancel exactly.
+
+### A custom rotor / reflector / plugboard configuration
+
+```bash
+$ enigma enc "ATTACKATDAWN" \
+    --rotors II,IV,V \
+    --reflector C \
+    --positions ABC \
+    --rings DEF \
+    --plugboard "AB CD EF"
+IADZUDPSGFUI
+
+$ enigma dec "IADZUDPSGFUI" \
+    -r II,IV,V -u C -p ABC -g DEF -k "AB CD EF"
+ATTACKATDAWN
+```
+
+### A random key sheet
+
+```bash
+$ enigma random
+Rotors:     III I V
+Reflector:  B
+Rings:      KDA
+Position:   XQM
+Plugboard:  BY EQ FL IR JW MS
+```
+
+Feed those settings straight into `enc`/`dec` via the flags above.
+
+### The animated signal path
+
+```bash
+$ enigma animate A \
+    --rotors II,IV,V --reflector C --positions ABC --rings DEF --plugboard "AB CD EF"
+```
+
+`animate` shows the electrical journey of each keypress in real time — the rotors spin (watch the middle/right windows advance **before** the signal flows), the pressed key lights on the keyboard, the current passes through the plugboard, right-to-left through the three rotors into the reflector, back left-to-right out through the rotors, through the plugboard again, and finally the lamp glows on the lampboard. Use `--speed` to slow it down or speed it up.
+
+Illustrative frame (your terminal renders this with colour and motion):
+
+```
+  ══ ENIGMA M3 ══  UKW-C   rotors II · IV · V
+
+     windows   A  B  D          (stepped: · · ▲)
+
+     Keyboard   A
+       │  Plugboard      A → B
+       │  Rotor V        B → M
+       │  Rotor IV       M → T
+       │  Rotor II       T → T
+       ▼  UKW-C          T → Q     ◀ reflector
+       │  Rotor II       Q → W
+       │  Rotor IV       W → V
+       │  Rotor V        V → I
+       │  Plugboard      I → I
+     Lampboard  ( I )  ← lit
+
+     A ▶ I
+```
+
+*(Illustrative — the live view animates each hop and the spinning rotor windows.)*
+
+---
+
+## How it works
+
+**The signal path.** Pressing a key sends current from the keyboard through the plugboard, then right-to-left through each rotor in turn, into the reflector, and back left-to-right out through the rotors, through the plugboard once more, and finally to a lamp. Every stage is a fixed permutation; the rotors' contribution changes because they rotate.
+
+**Stepping and the double-step anomaly.** *Before* each keypress is encoded, the rotors advance. The rightmost rotor always steps. When a rotor sits on its turnover (notch) position, it carries the rotor to its left one step on the next press. The famous quirk: because the pawl engages the notch mechanically, when the **middle** rotor reaches its own turnover it advances *both* the left rotor and itself — so the middle rotor moves on two consecutive keypresses. This implementation reproduces that anomaly exactly.
+
+**Ring settings (Ringstellung).** The ring rotates the internal wiring relative to the alphabet ring and the notch. It doesn't change *which* letter shows in the window, but it shifts *where* in the message the turnovers fall and offsets the substitution — a second layer of key material beyond the start positions.
+
+**The plugboard (Steckerbrett).** Up to 13 disjoint letter pairs are swapped on the way in and again on the way out. It is an involution (if A↔B then B↔A), unplugged letters pass straight through, and it enormously enlarges the key space.
+
+**Why it's reciprocal.** The reflector guarantees that the whole transform is its own inverse: if A encodes to I under some setting, then I encodes to A under the *same* setting. That is why one machine setting both encrypts and decrypts. The historical corollary — and a genuine cryptographic weakness — is that **no letter can ever encode to itself**, a fact the Bletchley Park codebreakers exploited relentlessly.
+
+---
+
+## Library use
+
+The core machine ships as a plain, dependency-free library. Import it directly (note the `.js` extension — this is an ESM NodeNext project):
+
+```ts
+import { EnigmaMachine } from 'enigma/core/machine.js';
+
+const enigma = new EnigmaMachine({
+  rotors: ['I', 'II', 'III'],
+  reflector: 'B',
+  positions: 'AAA',
+  rings: 'AAA',
+  plugboard: 'AB CD EF',
+});
+
+console.log(enigma.encode('HELLOWORLD')); // ILBDAAMTAZ (settings-dependent)
+
+// Full signal path for a single keypress, for visualization:
+const trace = enigma.traceChar('A');
+console.log(trace.output, trace.windows, trace.stepped);
+```
+
+`ROTORS`, `REFLECTORS`, `ALPHABET`, and friends are also exported for building your own tooling.
+
+---
+
+## Historical accuracy
+
+This is a Wehrmacht/Kriegsmarine **Enigma M3**:
+
+- **Rotors I–VIII.** I–V are the army/air-force set; VI–VIII are the additional naval rotors (each with *two* turnover notches).
+- **Reflectors B and C** (Umkehrwalze B and C).
+- **Entry wheel (Eintrittswalze):** straight-through, as on the M3.
+- Ring settings, plugboard, and the middle-rotor double-step are all modelled.
+
+All wirings and turnover positions are verified against
+[Wikipedia — Enigma rotor details](https://en.wikipedia.org/wiki/Enigma_rotor_details) and the
+[Crypto Museum wiring tables](https://www.cryptomuseum.com/crypto/enigma/wiring.htm).
+
+### Rotor wirings and turnovers
+
+The wiring is the forward substitution at zero orientation with ring setting A (Ringstellung 01). The turnover letter is the window position from which the rotor to the left is carried.
+
+| Rotor | Wiring (A→Z) | Turnover |
+| --- | --- | --- |
+| I | `EKMFLGDQVZNTOWYHXUSPAIBRCJ` | Q |
+| II | `AJDKSIRUXBLHWTMCQGZNPYFVOE` | E |
+| III | `BDFHJLCPRTXVZNYEIWGAKMUSQO` | V |
+| IV | `ESOVPZJAYQUIRHXLNFTGKDCMWB` | J |
+| V | `VZBRGITYUPSDNHLXAWMJQOFECK` | Z |
+| VI | `JPGVOUMFYQBENHZRDKASXLICTW` | Z, M |
+| VII | `NZJHGRCXMYSWBOUFAIVLPEKQDT` | Z, M |
+| VIII | `FKQHTLXOCBJSPDZRAMEWNIUYGV` | Z, M |
+
+### Reflectors (Umkehrwalze)
+
+| Reflector | Wiring (A→Z) |
+| --- | --- |
+| B | `YRUHQSLDPXNGOKMIEBFZCWVJAT` |
+| C | `FVPJIAOYEDRZXWGCTKUQSBNMHL` |

@@ -1,0 +1,297 @@
+#!/usr/bin/env node
+/**
+ * enigma-cli entry point. Parses flags/commands with meow, resolves a
+ * MachineConfig, and dispatches to encode/decode, an ink animation, or a
+ * random key-sheet generator.
+ */
+import React from 'react';
+import { render } from 'ink';
+import meow from 'meow';
+import { EnigmaMachine } from './core/machine.js';
+import type { MachineConfig } from './core/machine.js';
+import {
+  resolveConfig,
+  loadKeyFile,
+  randomConfig,
+  PRESETS,
+  listPresets,
+  type RawSettings,
+} from './cli/config.js';
+import AnimatedEnigma from './ui/AnimatedEnigma.js';
+
+const helpText = `
+  ${dim('Enigma M3')} — a historically accurate Enigma machine on the command line.
+
+  ${bold('Usage')}
+    $ enigma <command> [text] [options]
+
+  ${bold('Commands')}
+    enc, encode        Encrypt the given text (or stdin).
+    dec, decode        Decrypt the given text (or stdin). Same operation as
+                       encode — the Enigma is reciprocal, so decoding is just
+                       encoding again with the same settings.
+    animate, anim      Encode with a step-by-step animated signal path (TTY only).
+    random             Generate and print a random valid key sheet.
+    help               Show this help.
+
+  ${bold('Options')}
+    -r, --rotors     Rotor names left→right, e.g. "I II III" or "I,II,III".
+    -u, --reflector  Reflector: B or C.
+    -p, --positions  Grundstellung / start windows, e.g. "AAA".
+    -g, --rings      Ringstellung letters, e.g. "AAA".
+    -k, --plugboard  Plugboard pairs, e.g. "AB CD EF".
+    -s, --speed      Animation speed in ms per step (animate only, default 90).
+        --key-file   Load settings from a JSON key file.
+        --preset     Named preset: ${listPresets().join(', ')}.
+    -h, --help       Show this help.
+    -v, --version    Show version.
+
+  ${bold('Setting precedence')} (later wins)
+    defaults  <  --preset  <  --key-file  <  individual flags
+
+  ${bold('Examples')}
+    $ enigma enc "HELLO WORLD"
+    $ enigma enc -r "II IV V" -u B -p ENI -k "EN IG MA" "ATTACK AT DAWN"
+    $ echo "SECRET" | enigma enc --preset kriegsmarine
+    $ enigma animate "HELLO" --speed 60
+    $ enigma random
+    $ enigma dec --key-file mykey.json "QMJID MZAVI"
+`;
+
+const cli = meow(helpText, {
+  importMeta: import.meta,
+  flags: {
+    rotors: { type: 'string', shortFlag: 'r' },
+    reflector: { type: 'string', shortFlag: 'u' },
+    positions: { type: 'string', shortFlag: 'p' },
+    rings: { type: 'string', shortFlag: 'g' },
+    plugboard: { type: 'string', shortFlag: 'k' },
+    speed: { type: 'number', shortFlag: 's' },
+    keyFile: { type: 'string' },
+    preset: { type: 'string' },
+    help: { type: 'boolean', shortFlag: 'h' },
+    version: { type: 'boolean', shortFlag: 'v' },
+  },
+});
+
+// --- tiny ANSI helpers (avoid extra deps) ---------------------------------
+function dim(s: string): string {
+  return `[2m${s}[0m`;
+}
+function bold(s: string): string {
+  return `[1m${s}[0m`;
+}
+function red(s: string): string {
+  return `[31m${s}[0m`;
+}
+
+/** Print a friendly error to stderr and exit non-zero. */
+function fail(message: string): never {
+  process.stderr.write(red(`Error: ${message}`) + '\n');
+  process.exit(1);
+}
+
+/**
+ * Build a MachineConfig by layering settings in precedence order:
+ *   DEFAULT_CONFIG  <  --preset  <  --key-file  <  individual flags
+ * resolveConfig() supplies the defaults for any field still missing.
+ */
+function buildConfig(): MachineConfig {
+  const flags = cli.flags;
+  const raw: RawSettings = {};
+
+  // 1. preset (lowest of the explicit sources)
+  if (flags.preset !== undefined) {
+    const preset = PRESETS[flags.preset];
+    if (!preset) {
+      fail(
+        `Unknown preset "${flags.preset}". Choose from ${listPresets().join(', ')}.`,
+      );
+    }
+    Object.assign(raw, preset);
+  }
+
+  // 2. key file overrides preset
+  if (flags.keyFile !== undefined) {
+    Object.assign(raw, loadKeyFile(flags.keyFile));
+  }
+
+  // 3. individual flags override everything, but only when actually provided
+  if (flags.rotors !== undefined) raw.rotors = flags.rotors;
+  if (flags.reflector !== undefined) raw.reflector = flags.reflector;
+  if (flags.positions !== undefined) raw.positions = flags.positions;
+  if (flags.rings !== undefined) raw.rings = flags.rings;
+  if (flags.plugboard !== undefined) raw.plugboard = flags.plugboard;
+
+  // resolveConfig fills in DEFAULT_CONFIG for anything still unset.
+  return resolveConfig(raw);
+}
+
+/** Read all of stdin as a string (used when no inline text is given). */
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * Resolve the text to operate on: inline positional args win; otherwise read
+ * stdin if it is piped (not a TTY). Returns null if no text is available.
+ */
+async function resolveText(): Promise<string | null> {
+  const inline = cli.input.slice(1).join(' ');
+  if (inline.length > 0) return inline;
+  if (!process.stdin.isTTY) {
+    const piped = await readStdin();
+    // Trim a single trailing newline that shells commonly append.
+    return piped.replace(/\n$/, '');
+  }
+  return null;
+}
+
+/** Render a labelled setting line for a config. */
+function describeConfig(config: MachineConfig): string {
+  const parts = [
+    `rotors ${config.rotors.join(' ')}`,
+    `reflector ${config.reflector}`,
+    `positions ${config.positions}`,
+    `rings ${config.rings}`,
+    `plugboard ${config.plugboard && config.plugboard.length ? config.plugboard : '—'}`,
+  ];
+  return parts.join('  ·  ');
+}
+
+/** enc/dec: reciprocal, so both are just encode over the resolved config. */
+function runEncode(config: MachineConfig, text: string): void {
+  let machine: EnigmaMachine;
+  let cipher: string;
+  try {
+    machine = new EnigmaMachine(config);
+    cipher = machine.encode(text);
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+  }
+
+  // When interactive, show the setting used on stderr so stdout stays clean
+  // for piping. When piped, emit only the ciphertext.
+  if (process.stdout.isTTY) {
+    process.stderr.write(dim(describeConfig(config)) + '\n');
+  }
+  process.stdout.write(cipher + '\n');
+}
+
+/** animate: render the ink UI; fall back to plain encode when not a TTY. */
+function runAnimate(config: MachineConfig, text: string): void {
+  if (!process.stdout.isTTY) {
+    process.stderr.write(
+      dim('(stdout is not a TTY — cannot animate; encoding plainly)') + '\n',
+    );
+    runEncode(config, text);
+    return;
+  }
+
+  // Validate the config eagerly so config errors are friendly, not React noise.
+  try {
+    new EnigmaMachine(config);
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+  }
+
+  const speedMs = cli.flags.speed ?? 90;
+  const { unmount, waitUntilExit } = render(
+    <AnimatedEnigma
+      config={config}
+      text={text}
+      mode="encode"
+      speedMs={speedMs}
+      onDone={(result) => {
+        unmount();
+        process.stdout.write(result + '\n');
+      }}
+    />,
+  );
+
+  waitUntilExit().then(() => process.exit(0));
+}
+
+/** random: print a formatted key sheet to stdout. */
+function runRandom(): void {
+  const config = randomConfig();
+  const rows: Array<[string, string]> = [
+    ['Rotors', config.rotors.join(' ')],
+    ['Reflector', `UKW-${config.reflector}`],
+    ['Positions', config.positions ?? ''],
+    ['Rings', config.rings ?? ''],
+    ['Plugboard', config.plugboard && config.plugboard.length ? config.plugboard : '—'],
+  ];
+
+  if (process.stdout.isTTY) {
+    const width = Math.max(...rows.map(([, v]) => v.length), 20);
+    const line = '─'.repeat(width + 14);
+    process.stdout.write(bold('┌' + line + '┐') + '\n');
+    process.stdout.write(bold('│') + '  ' + bold('ENIGMA M3 KEY SHEET').padEnd(width + 12) + bold('│') + '\n');
+    process.stdout.write(bold('├' + line + '┤') + '\n');
+    for (const [label, value] of rows) {
+      const cell = `  ${label.padEnd(11)}${value}`.padEnd(width + 14);
+      process.stdout.write(bold('│') + cell + bold('│') + '\n');
+    }
+    process.stdout.write(bold('└' + line + '┘') + '\n');
+  } else {
+    for (const [label, value] of rows) {
+      process.stdout.write(`${label.toLowerCase()}: ${value}\n`);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const command = (cli.input[0] ?? 'help').toLowerCase();
+
+  switch (command) {
+    case 'help':
+      cli.showHelp(0);
+      return;
+
+    case 'random':
+      runRandom();
+      return;
+
+    case 'enc':
+    case 'encode':
+    case 'dec':
+    case 'decode': {
+      const config = buildConfig();
+      const text = await resolveText();
+      if (text === null) {
+        process.stderr.write(red('Error: no text to process.') + '\n\n');
+        cli.showHelp(1);
+        return;
+      }
+      runEncode(config, text);
+      return;
+    }
+
+    case 'animate':
+    case 'anim': {
+      const config = buildConfig();
+      const text = await resolveText();
+      if (text === null) {
+        process.stderr.write(red('Error: no text to animate.') + '\n\n');
+        cli.showHelp(1);
+        return;
+      }
+      runAnimate(config, text);
+      return;
+    }
+
+    default:
+      process.stderr.write(red(`Error: unknown command "${command}".`) + '\n\n');
+      cli.showHelp(1);
+      return;
+  }
+}
+
+main().catch((err) => {
+  fail(err instanceof Error ? err.message : String(err));
+});

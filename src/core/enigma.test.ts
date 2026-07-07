@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { EnigmaMachine, type MachineConfig } from './machine.js';
+import { ALPHABET } from './constants.js';
+
+/** Convenience: build a fresh machine from a config. */
+const make = (config: MachineConfig): EnigmaMachine => new EnigmaMachine(config);
+
+test('1. known plaintext vector: I,II,III / B / AAA / AAA encodes AAAAA -> BDZGO', () => {
+  const m = make({
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'AAA',
+    rings: 'AAA',
+  });
+  assert.equal(m.encode('AAAAA'), 'BDZGO');
+});
+
+test('2. self-reciprocity: rich config round-trips a ~35-char message', () => {
+  const config: MachineConfig = {
+    rotors: ['III', 'I', 'IV'],
+    reflector: 'C',
+    positions: 'KPQ',
+    rings: 'MHR',
+    plugboard: 'AB CD EF GH IJ KL',
+  };
+  const plaintext = 'THEQUICKBROWNFOXJUMPSOVERTHELAZYDOGX'; // 36 letters
+  assert.equal(plaintext.length >= 35, true);
+
+  const cipher = make(config).encode(plaintext);
+  assert.notEqual(cipher, plaintext);
+
+  const back = make(config).encode(cipher);
+  assert.equal(back, plaintext);
+});
+
+test('3. no letter ever encodes to itself (reflector property)', () => {
+  const config: MachineConfig = {
+    rotors: ['II', 'V', 'I'],
+    reflector: 'B',
+    positions: 'XYZ',
+    rings: 'CGH',
+    plugboard: 'QW ER',
+  };
+  for (const ch of ALPHABET) {
+    // Fresh machine per letter so the state is identical for every test.
+    const m = make(config);
+    assert.notEqual(m.encodeChar(ch), ch, `${ch} encoded to itself`);
+  }
+});
+
+test('4. double-stepping anomaly: I,II,III at ADU steps ADV, AEW, BFX', () => {
+  const m = make({
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'ADU',
+    rings: 'AAA',
+  });
+  m.encodeChar('A');
+  assert.equal(m.windows, 'ADV');
+  m.encodeChar('A');
+  assert.equal(m.windows, 'AEW');
+  m.encodeChar('A');
+  assert.equal(m.windows, 'BFX');
+});
+
+test('5. ring setting changes output: rings AAA vs BBB differ for AAAAA', () => {
+  const base: MachineConfig = {
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'AAA',
+  };
+  const a = make({ ...base, rings: 'AAA' }).encode('AAAAA');
+  const b = make({ ...base, rings: 'BBB' }).encode('AAAAA');
+  assert.notEqual(a, b);
+});
+
+test('6. plugboard is an involution at the board level and changes output', () => {
+  const withPlug: MachineConfig = {
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'AAA',
+    rings: 'AAA',
+    plugboard: 'AB',
+  };
+  const noPlug: MachineConfig = {
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'AAA',
+    rings: 'AAA',
+  };
+
+  // Board-level involution: A<->B, other letters pass through.
+  const board = make(withPlug).plugboard;
+  assert.equal(board.encodeChar('A'), 'B');
+  assert.equal(board.encodeChar('B'), 'A');
+  assert.equal(board.encodeChar('C'), 'C');
+
+  // The trivial-check: the plugboard step of the trace maps A -> B first.
+  const t = make(withPlug).traceChar('A');
+  const pin = t.steps.find((s) => s.stage === 'plugboard-in');
+  assert.ok(pin, 'expected a plugboard-in step');
+  assert.equal(pin!.char, 'B');
+
+  // Output differs from the no-plugboard machine.
+  assert.notEqual(make(withPlug).encode('AAAAA'), make(noPlug).encode('AAAAA'));
+});
+
+test('7. traceChar consistency with encode; step invariants', () => {
+  const config: MachineConfig = {
+    rotors: ['IV', 'II', 'V'],
+    reflector: 'B',
+    positions: 'HEL',
+    rings: 'LOX',
+    plugboard: 'AZ BY CX',
+  };
+  const message = 'ENIGMAMACHINETESTVECTOR';
+
+  const tracer = make(config);
+  let traced = '';
+  for (const ch of message) traced += tracer.traceChar(ch).output;
+
+  const encoded = make(config).encode(message);
+  assert.equal(traced, encoded);
+
+  // Step invariants for a single letter from a fresh machine.
+  const t = make(config).traceChar('A');
+  assert.ok(t.steps.length > 0, 'steps should be non-empty for a letter');
+  assert.equal(t.steps[0].stage, 'input');
+  assert.equal(t.steps[t.steps.length - 1].stage, 'output');
+  assert.equal(t.output, t.steps[t.steps.length - 1].char);
+});
+
+test('8. non-letters pass through and do NOT advance the rotors', () => {
+  // Space is preserved.
+  const m = make({ rotors: ['I', 'II', 'III'], reflector: 'B' });
+  const withSpace = m.encode('A B');
+  assert.equal(withSpace.length, 3);
+  assert.equal(withSpace[1], ' ');
+
+  // The letter after a space encodes the same as if the space weren't there:
+  // spaces do not step the rotors.
+  const spaced = make({ rotors: ['I', 'II', 'III'], reflector: 'B' }).encode('A B');
+  const plain = make({ rotors: ['I', 'II', 'III'], reflector: 'B' }).encode('AB');
+
+  assert.equal(spaced[0], plain[0]); // first letter
+  assert.equal(spaced[2], plain[1]); // letter after the (non-stepping) space
+});
+
+test('9. constructor validation throws on bad configs', () => {
+  assert.throws(
+    () => make({ rotors: ['I', 'X', 'III'], reflector: 'B' }),
+    /Unknown rotor/,
+    'unknown rotor',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'I', 'III'], reflector: 'B' }),
+    /more than once/,
+    'duplicate rotor',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: 'Z' }),
+    /Unknown reflector/,
+    'unknown reflector',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: 'B', positions: 'AA' }),
+    /Expected 3 letters/,
+    'wrong-length positions',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: 'B', plugboard: 'A' }),
+    /Invalid plugboard pair/,
+    'plugboard pair too short',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: 'B', plugboard: 'AA A' }),
+    /Invalid plugboard pair/,
+    'plugboard token wrong length',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: 'B', plugboard: 'AA' }),
+    /itself/,
+    'self-plug',
+  );
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: 'B', plugboard: 'AB BC' }),
+    /reused/,
+    'reused plug letter',
+  );
+});
+
+test('10. double-notch rotor VI constructs and round-trips reciprocally', () => {
+  const config: MachineConfig = {
+    rotors: ['VI', 'VII', 'VIII'],
+    reflector: 'C',
+    positions: 'ZMZ',
+    rings: 'ABM',
+    plugboard: 'PL UG BD',
+  };
+  const machine = make(config); // must construct without throwing
+  assert.ok(machine instanceof EnigmaMachine);
+
+  const plaintext = 'ATTACKATDAWNXRAY';
+  const cipher = make(config).encode(plaintext);
+  const back = make(config).encode(cipher);
+  assert.equal(back, plaintext);
+});
