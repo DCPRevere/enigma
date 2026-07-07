@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * enigma-cli entry point. Parses flags/commands with meow, resolves a
- * MachineConfig, and dispatches to encode/decode, an ink animation, or a
- * random key-sheet generator.
+ * MachineConfig, and dispatches to the default encrypt/decrypt action, an ink
+ * animation, or a random key-sheet generator.
  */
 import React from 'react';
 import { render } from 'ink';
@@ -23,14 +23,15 @@ const helpText = `
   ${dim('Enigma M3')} — a historically accurate Enigma machine on the command line.
 
   ${bold('Usage')}
+    $ enigma [text] [options]           ${dim('# encrypt/decrypt text (or stdin)')}
     $ enigma <command> [text] [options]
 
+  ${dim('The Enigma is reciprocal: running ciphertext back through the same')}
+  ${dim('settings recovers the plaintext, so encrypt and decrypt are one action.')}
+
   ${bold('Commands')}
-    enc, encode        Encrypt the given text (or stdin).
-    dec, decode        Decrypt the given text (or stdin). Same operation as
-                       encode — the Enigma is reciprocal, so decoding is just
-                       encoding again with the same settings.
-    animate, anim      Encode with a step-by-step animated signal path (TTY only).
+    ${dim('(none)')}             Encrypt/decrypt the given text or stdin ${dim('(default)')}.
+    animate, anim      Encrypt with a step-by-step animated signal path (TTY only).
     random             Generate and print a random valid key sheet.
     help               Show this help.
 
@@ -50,12 +51,12 @@ const helpText = `
     defaults  <  --preset  <  --key-file  <  individual flags
 
   ${bold('Examples')}
-    $ enigma enc "HELLO WORLD"
-    $ enigma enc -r "II IV V" -u B -p ENI -k "EN IG MA" "ATTACK AT DAWN"
-    $ echo "SECRET" | enigma enc --preset kriegsmarine
+    $ enigma "HELLO WORLD"
+    $ enigma -r "II IV V" -u B -p ENI -k "EN IG MA" "ATTACK AT DAWN"
+    $ echo "SECRET" | enigma --preset kriegsmarine
     $ enigma animate "HELLO" --speed 60
     $ enigma random
-    $ enigma dec --key-file mykey.json "QMJID MZAVI"
+    $ enigma --key-file mykey.json -p QEP "QMJID MZAVI"    ${dim('# recover a message')}
 `;
 
 const cli = meow(helpText, {
@@ -137,11 +138,12 @@ async function readStdin(): Promise<string> {
 }
 
 /**
- * Resolve the text to operate on: inline positional args win; otherwise read
- * stdin if it is piped (not a TTY). Returns null if no text is available.
+ * Resolve the text to operate on from the given positional args: inline args
+ * win; otherwise read stdin if it is piped (not a TTY). Returns null if no text
+ * is available.
  */
-async function resolveText(): Promise<string | null> {
-  const inline = cli.input.slice(1).join(' ');
+async function resolveText(args: string[]): Promise<string | null> {
+  const inline = args.join(' ');
   if (inline.length > 0) return inline;
   if (!process.stdin.isTTY) {
     const piped = await readStdin();
@@ -163,7 +165,11 @@ function describeConfig(config: MachineConfig): string {
   return parts.join('  ·  ');
 }
 
-/** enc/dec: reciprocal, so both are just encode over the resolved config. */
+/**
+ * Encrypt/decrypt: a single operation. The Enigma is reciprocal — running text
+ * through the same settings again recovers it — so there is no separate decrypt
+ * mode; this is the default action for any bare text.
+ */
 function runEncode(config: MachineConfig, text: string): void {
   let machine: EnigmaMachine;
   let cipher: string;
@@ -245,51 +251,47 @@ function runRandom(): void {
   }
 }
 
+/** The subcommands that consume the first positional token. */
+const COMMANDS = new Set(['help', 'random', 'animate', 'anim']);
+
 async function main(): Promise<void> {
-  const command = (cli.input[0] ?? 'help').toLowerCase();
+  const first = cli.input[0]?.toLowerCase();
+  // A leading token is only a command if it's a known one; otherwise it (and
+  // everything after it) is text to encrypt. Encrypting is the default action.
+  const command = first && COMMANDS.has(first) ? first : null;
+  const textArgs = command ? cli.input.slice(1) : cli.input;
 
-  switch (command) {
-    case 'help':
-      cli.showHelp(0);
-      return;
+  // Bare invocation with no text and nothing piped: show help.
+  if (command === 'help' || (command === null && cli.input.length === 0 && process.stdin.isTTY)) {
+    cli.showHelp(0);
+    return;
+  }
 
-    case 'random':
-      runRandom();
-      return;
+  if (command === 'random') {
+    runRandom();
+    return;
+  }
 
-    case 'enc':
-    case 'encode':
-    case 'dec':
-    case 'decode': {
-      const config = buildConfig();
-      const text = await resolveText();
-      if (text === null) {
-        process.stderr.write(red('Error: no text to process.') + '\n\n');
-        cli.showHelp(1);
-        return;
-      }
-      runEncode(config, text);
-      return;
-    }
+  const config = buildConfig();
+  const text = await resolveText(textArgs);
 
-    case 'animate':
-    case 'anim': {
-      const config = buildConfig();
-      const text = await resolveText();
-      if (text === null) {
-        process.stderr.write(red('Error: no text to animate.') + '\n\n');
-        cli.showHelp(1);
-        return;
-      }
-      runAnimate(config, text);
-      return;
-    }
-
-    default:
-      process.stderr.write(red(`Error: unknown command "${command}".`) + '\n\n');
+  if (command === 'animate' || command === 'anim') {
+    if (text === null) {
+      process.stderr.write(red('Error: no text to animate.') + '\n\n');
       cli.showHelp(1);
       return;
+    }
+    runAnimate(config, text);
+    return;
   }
+
+  // Default: encrypt/decrypt (the same operation).
+  if (text === null) {
+    process.stderr.write(red('Error: no text to process.') + '\n\n');
+    cli.showHelp(1);
+    return;
+  }
+  runEncode(config, text);
 }
 
 main().catch((err) => {

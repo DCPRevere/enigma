@@ -5,12 +5,14 @@ A faithful, historically accurate **Enigma M3** in your terminal — the cipher 
 This is a complete M3: rotors **I–VIII**, reflectors **B** and **C** (Umkehrwalze), the ring settings (Ringstellung), the plugboard (Steckerbrett), and — crucially — the correct **double-stepping anomaly** of the middle rotor. Like the real machine it is **self-reciprocal**: the same settings that encrypt a message decrypt it. Wirings are verified against Wikipedia and the Crypto Museum.
 
 ```
-$ enigma enc HELLOWORLD
+$ enigma HELLOWORLD
 ILBDAAMTAZ
 
-$ enigma dec ILBDAAMTAZ
+$ enigma ILBDAAMTAZ
 HELLOWORLD
 ```
+
+Encrypting is the default action — there is no separate decrypt command, because the Enigma is reciprocal: running ciphertext back through the same settings recovers the plaintext.
 
 ---
 
@@ -21,15 +23,15 @@ HELLOWORLD
 ```bash
 npm install
 npm run build          # tsc -> dist/
-./dist/cli.js enc HELLOWORLD
+./dist/cli.js HELLOWORLD
 ```
 
 ### Dev usage (no build step)
 
 ```bash
-npm run dev -- enc HELLOWORLD
+npm run dev -- HELLOWORLD
 # or directly:
-npx tsx src/cli.tsx enc HELLOWORLD
+npx tsx src/cli.tsx HELLOWORLD
 ```
 
 Once built, if installed as a bin the tool is simply `enigma`. All examples below use `enigma`; substitute `npx tsx src/cli.tsx` (or `npm run dev --`) while developing.
@@ -37,7 +39,7 @@ Once built, if installed as a bin the tool is simply `enigma`. All examples belo
 You can also pipe text in on stdin:
 
 ```bash
-echo "ATTACK AT DAWN" | enigma enc
+echo "ATTACK AT DAWN" | enigma
 ```
 
 ---
@@ -45,18 +47,19 @@ echo "ATTACK AT DAWN" | enigma enc
 ## Usage
 
 ```
+enigma [text] [flags]              # encrypt/decrypt (default)
 enigma <command> [text] [flags]
 ```
 
 ### Commands
 
-| Command | Alias | Description |
-| --- | --- | --- |
-| `enigma enc <text>` | `encode` | Encrypt `text`. |
-| `enigma dec <text>` | `decode` | Decrypt `text`. Identical operation to `enc` — Enigma is reciprocal. |
-| `enigma animate <text>` | | Encrypt with the full animated signal-path visualization. |
-| `enigma random` | | Print a random valid machine setting (a key sheet). |
-| `echo "text" \| enigma enc` | | Read from stdin when no `text` argument is given. |
+| Command | Description |
+| --- | --- |
+| `enigma <text>` | **Default.** Encrypt/decrypt `text` (or stdin). One action — the Enigma is reciprocal, so the same settings that encrypt also decrypt. |
+| `enigma animate <text>` | Encrypt with the full animated signal-path visualization (TTY only). |
+| `enigma random` | Print a random valid machine setting (a key sheet). |
+| `enigma help` | Show help. |
+| `echo "text" \| enigma` | Read from stdin when no `text` argument is given. |
 
 ### Flags
 
@@ -84,19 +87,19 @@ The number of letters in `--positions` and `--rings` must match the number of ro
 Because the machine is reciprocal, feeding the ciphertext back through the **same settings** returns the plaintext.
 
 ```bash
-$ enigma enc HELLOWORLD
+$ enigma HELLOWORLD
 ILBDAAMTAZ
 
-$ enigma dec ILBDAAMTAZ
+$ enigma ILBDAAMTAZ
 HELLOWORLD
 ```
 
-Both directions use the default machine (`-r I,II,III -u B -p AAA -g AAA`, no plugboard), so they cancel exactly.
+Both runs use the default machine (`-r I,II,III -u B -p AAA -g AAA`, no plugboard) and each starts fresh from position `AAA`, so they cancel exactly. When you set a non-default start position, pass the **same** `-p` to recover the message.
 
 ### A custom rotor / reflector / plugboard configuration
 
 ```bash
-$ enigma enc "ATTACKATDAWN" \
+$ enigma "ATTACKATDAWN" \
     --rotors II,IV,V \
     --reflector C \
     --positions ABC \
@@ -104,7 +107,7 @@ $ enigma enc "ATTACKATDAWN" \
     --plugboard "AB CD EF"
 IADZUDPSGFUI
 
-$ enigma dec "IADZUDPSGFUI" \
+$ enigma "IADZUDPSGFUI" \
     -r II,IV,V -u C -p ABC -g DEF -k "AB CD EF"
 ATTACKATDAWN
 ```
@@ -120,7 +123,7 @@ Position:   XQM
 Plugboard:  BY EQ FL IR JW MS
 ```
 
-Feed those settings straight into `enc`/`dec` via the flags above.
+Feed those settings straight in via the flags above.
 
 ### The animated signal path
 
@@ -186,7 +189,7 @@ const enigma = new EnigmaMachine({
   plugboard: 'AB CD EF',
 });
 
-console.log(enigma.encode('HELLOWORLD')); // ILBDAAMTAZ (settings-dependent)
+console.log(enigma.encode('HELLOWORLD')); // IKACBBMTBF (settings-dependent)
 
 // Full signal path for a single keypress, for visualization:
 const trace = enigma.traceChar('A');
