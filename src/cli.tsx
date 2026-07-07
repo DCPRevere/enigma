@@ -210,7 +210,7 @@ function runAnimate(config: MachineConfig, text: string): void {
   // half speed. Internally the animation is driven by a per-step delay, so we
   // invert: delay = BASE / speed. Clamp the delay to a legible floor so very
   // large speeds don't render an imperceptible blur.
-  const BASE_DELAY_MS = 90;
+  const BASE_DELAY_MS = 200;
   const MIN_DELAY_MS = 8;
   const speed = cli.flags.speed ?? 1;
   if (speed <= 0 || !Number.isFinite(speed)) {
