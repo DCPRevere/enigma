@@ -2,6 +2,12 @@
 
 A faithful, historically accurate **Enigma M3** in your terminal — the cipher machine that scrambled Wehrmacht and Kriegsmarine traffic through the Second World War, rebuilt in TypeScript and rendered with [ink](https://github.com/vadimdemedes/ink).
 
+<p align="center">
+  <img src="assets/demo.svg" alt="Animated Enigma signal path: each keypress traced through the plugboard, rotors, reflector and back, with the lamp lighting and the ciphertext accumulating." width="560">
+</p>
+
+<p align="center"><em>Every keypress, traced through the whole machine — <code>enigma animate "ENIGMA"</code>. Type into a live one with <code>enigma live</code>.</em></p>
+
 This is a complete M3: rotors **I–VIII**, reflectors **B** and **C** (Umkehrwalze), the ring settings (Ringstellung), the plugboard (Steckerbrett), and — crucially — the correct **double-stepping anomaly** of the middle rotor. Like the real machine it is **self-reciprocal**: the same settings that encrypt a message decrypt it. Wirings are verified against Wikipedia and the Crypto Museum.
 
 ```
@@ -57,6 +63,7 @@ enigma <command> [text] [flags]
 | --- | --- |
 | `enigma <text>` | **Default.** Encrypt/decrypt `text` (or stdin). One action — the Enigma is reciprocal, so the same settings that encrypt also decrypt. |
 | `enigma animate <text>` | Encrypt with the full animated signal-path visualization (TTY only). |
+| `enigma live` | Interactive: type and watch each keypress flow through the machine (TTY only). |
 | `enigma random` | Print a random valid machine setting (a key sheet). |
 | `enigma help` | Show help. |
 | `echo "text" \| enigma` | Read from stdin when no `text` argument is given. |
@@ -132,31 +139,18 @@ $ enigma animate A \
     --rotors II,IV,V --reflector C --positions ABC --rings DEF --plugboard "AB CD EF"
 ```
 
-`animate` shows the electrical journey of each keypress in real time — the rotors spin (watch the middle/right windows advance **before** the signal flows), the pressed key lights on the keyboard, the current passes through the plugboard, right-to-left through the three rotors into the reflector, back left-to-right out through the rotors, through the plugboard again, and finally the lamp glows on the lampboard. Use `--speed` to slow it down or speed it up (`--speed 0.5` for half speed, `--speed 3` for 3× faster).
+`animate` shows the electrical journey of each keypress in real time (see the animation at the top of this README). Every scrambling layer — the plugboard, each rotor, and the reflector — is drawn as its **full 26-letter substitution**, and you watch a single wire light up on the way *down* into the reflector, then the **same** tables light again on the way back *up*. The rotor windows spin as they step, and the lamp glows when the signal arrives. Use `--speed` to slow it down or speed it up (`--speed 0.5` for half speed, `--speed 3` for 3× faster).
 
-Illustrative frame (your terminal renders this with colour and motion):
+Reading a rotor's table: the top row is the input alphabet `A..Z`; the bottom row is where each letter is wired. An amber `▲` marks the wire the signal took going in; a steel-blue `▲` marks the wire it takes coming back — the same table, traversed in reverse. The plugboard shows its pairs as a strip (`A↔B  C↔D`), and the reflector highlights **both** ends of the pair it swaps (`X↔J`), which is what makes the machine reciprocal.
 
-```
-  ══ ENIGMA M3 ══  UKW-C   rotors II · IV · V
+### Interactive live mode
 
-     windows   A  B  D          (stepped: · · ▲)
-
-     Keyboard   A
-       │  Plugboard      A → B
-       │  Rotor V        B → M
-       │  Rotor IV       M → T
-       │  Rotor II       T → T
-       ▼  UKW-C          T → Q     ◀ reflector
-       │  Rotor II       Q → W
-       │  Rotor IV       W → V
-       │  Rotor V        V → I
-       │  Plugboard      I → I
-     Lampboard  ( I )  ← lit
-
-     A ▶ I
+```bash
+$ enigma live
+$ enigma live --preset kriegsmarine --speed 2
 ```
 
-*(Illustrative — the live view animates each hop and the spinning rotor windows.)*
+`live` turns your terminal into a working Enigma you **type into**. Each key you press flows through the machine on screen — the rotors step, the signal traces its path, the lamp lights — while your plaintext and the accumulating ciphertext build up in two panels. **Backspace** undoes a keystroke (the machine is rebuilt and the remaining text replayed, since a real Enigma can't step backwards), and **`q`**, **`Esc`**, or **Ctrl-C** quit and print the full transcript. It needs an interactive terminal (a TTY).
 
 ---
 
