@@ -53,7 +53,7 @@ const Lampboard: React.FC<LampboardProps> = ({ lit }) => {
         {' LAMPBOARD '}
       </Text>
       {LAMP_ROWS.map((row, r) => (
-        <Box key={r} marginLeft={r === 1 ? 2 : r === 2 ? 0 : 0} flexDirection="row">
+        <Box key={r} marginLeft={r === 1 ? 2 : 0} flexDirection="row">
           {row.map((letter) => (
             <Lamp key={letter} letter={letter} lit={active === letter} />
           ))}
