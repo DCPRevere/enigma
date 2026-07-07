@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { THEME } from './theme.js';
-import { ALPHABET, toChar } from '../core/constants.js';
+import { ALPHABET, REFLECTORS, toChar } from '../core/constants.js';
 import LayerMap from './LayerMap.js';
 import type { Trace, TraceLayer } from '../core/machine.js';
 
@@ -85,6 +85,10 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
   const reflOut = reflStep ? reflStep.contact : null;
   const reflLit = reflIdx >= 0 && shown > reflIdx;
   const reflHot = reflIdx >= 0 && currentIndex === reflIdx;
+  // The reflector's fixed wiring, for its full mapping table. Unlike a rotor it
+  // never steps, so its window-A wiring IS what it applies every keypress.
+  const reflName = reflStep ? reflStep.label.replace(/^UKW-/, '') : '';
+  const reflWiring = REFLECTORS[reflName]?.wiring ?? null;
 
   return (
     <Box
@@ -133,19 +137,43 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
         );
       })}
 
-      {/* Reflector strip: the turnaround between the down and up passes. */}
-      <Box marginTop={1}>
-        <Text
-          color={reflLit ? THEME.reflector : THEME.reflectorDim}
-          bold
-          backgroundColor={reflHot ? THEME.litBg : undefined}
-        >
-          {`══ ${reflStep ? reflStep.label : 'UKW'} ══`}
-        </Text>
-        {reflIn != null && reflOut != null ? (
-          <Text color={reflLit ? THEME.reflector : THEME.reflectorDim}>
-            {`  ${toChar(reflIn)} ▸ ${toChar(reflOut)}   reflects the signal back through the rotors`}
+      {/* Reflector: the turnaround between the down and up passes. Shown as its
+          full fixed wiring, with BOTH ends of the used pair lit — the reflector
+          wires letters in pairs (X↔J), which is what makes the machine
+          reciprocal and why no letter can ever encode to itself. */}
+      <Box marginTop={1} flexDirection="column">
+        <Box flexDirection="row">
+          <Text
+            color={reflLit ? THEME.reflector : THEME.reflectorDim}
+            bold
+            backgroundColor={reflHot ? THEME.litBg : undefined}
+          >
+            {`══ ${reflStep ? reflStep.label : 'UKW'} ══`}
           </Text>
+          {reflIn != null && reflOut != null ? (
+            <Text color={reflLit ? THEME.reflector : THEME.reflectorDim}>
+              {`  ${toChar(reflIn)} ↔ ${toChar(reflOut)}   turns the signal around (letters wired in pairs)`}
+            </Text>
+          ) : null}
+        </Box>
+        {reflWiring ? (
+          <LayerMap
+            title={`Reflector ${reflName}`}
+            subtitle={
+              reflIn != null && reflOut != null
+                ? `${toChar(reflIn)} ↔ ${toChar(reflOut)}  (same pair both ways)`
+                : undefined
+            }
+            inRow={ALPHABET}
+            outRow={reflWiring}
+            // Light both ends of the reflected pair: it is a single symmetric
+            // wire, so entry and exit columns are the same physical connection.
+            forwardCol={reflLit && reflIn != null ? reflIn : null}
+            returnCol={reflLit && reflOut != null ? reflOut : null}
+            forwardHot={reflHot}
+            returnHot={reflHot}
+            dimmed={!reflLit}
+          />
         ) : null}
       </Box>
 
