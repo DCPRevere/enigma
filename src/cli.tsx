@@ -34,19 +34,20 @@ const helpText = `
     ${dim('(none)')}             Encrypt/decrypt the given text or stdin ${dim('(default)')}.
     animate, anim      Encrypt with a step-by-step animated signal path (TTY only).
     live               Interactive: type and watch each keypress flow through the machine (TTY only).
-    random             Generate and print a random valid key sheet.
+    random             Generate and print a random valid key sheet ${dim('(--json for a key file)')}.
     help               Show this help.
 
   ${bold('Options')}
     -r, --rotors     Rotor names left→right, e.g. "I II III" or "I,II,III".
     -u, --reflector  Reflector: B or C.
     -p, --positions  Grundstellung / start windows, e.g. "AAA".
-    -g, --rings      Ringstellung letters, e.g. "AAA".
+    -g, --rings      Ringstellung, letters "AAA" or numbers "01 14 21".
     -k, --plugboard  Plugboard pairs, e.g. "AB CD EF".
-    -s, --speed      Animation speed multiplier (animate only): 1 = normal,
+    -s, --speed      Animation speed multiplier (animate and live): 1 = normal,
                      2 = twice as fast, 0.5 = half speed. Default 1.
         --key-file   Load settings from a JSON key file.
         --preset     Named preset: ${listPresets().join(', ')}.
+        --json       With random: print the key sheet as JSON (a valid --key-file).
     -h, --help       Show this help.
     -v, --version    Show version.
 
@@ -59,7 +60,8 @@ const helpText = `
     $ echo "SECRET" | enigma --preset kriegsmarine
     $ enigma animate "HELLO" --speed 2      ${dim('# twice as fast')}
     $ enigma live
-    $ enigma random
+    $ enigma random --json > key.json       ${dim('# roll a key sheet…')}
+    $ enigma --key-file key.json "TOP SECRET"              ${dim('# …and use it')}
     $ enigma --key-file mykey.json -p QEP "QMJID MZAVI"    ${dim('# recover a message')}
 `;
 
@@ -74,6 +76,7 @@ const cli = meow(helpText, {
     speed: { type: 'number', shortFlag: 's' },
     keyFile: { type: 'string' },
     preset: { type: 'string' },
+    json: { type: 'boolean' },
     help: { type: 'boolean', shortFlag: 'h' },
     version: { type: 'boolean', shortFlag: 'v' },
   },
@@ -245,7 +248,9 @@ function runAnimate(config: MachineConfig, text: string): void {
 
 /** live: render the interactive ink UI. Requires a TTY (you type into it). */
 function runLive(config: MachineConfig): void {
-  if (!process.stdout.isTTY) {
+  // BOTH ends must be a TTY: stdout to draw, stdin for raw-mode keystrokes
+  // (a piped stdin would crash ink's useInput with a React stack trace).
+  if (!process.stdout.isTTY || !process.stdin.isTTY) {
     fail('live mode needs an interactive terminal');
   }
 
@@ -275,6 +280,21 @@ function runLive(config: MachineConfig): void {
 /** random: print a formatted key sheet to stdout. */
 function runRandom(): void {
   const config = randomConfig();
+
+  // --json: emit the key sheet as a JSON object whose keys match the
+  // --key-file format, so `enigma random --json > key.json` round-trips.
+  if (cli.flags.json) {
+    const sheet = {
+      rotors: config.rotors,
+      reflector: config.reflector,
+      positions: config.positions,
+      rings: config.rings,
+      plugboard: config.plugboard,
+    };
+    process.stdout.write(JSON.stringify(sheet, null, 2) + '\n');
+    return;
+  }
+
   const rows: Array<[string, string]> = [
     ['Rotors', config.rotors.join(' ')],
     ['Reflector', `UKW-${config.reflector}`],

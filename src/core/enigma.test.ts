@@ -269,3 +269,29 @@ test('13. plugboard layer exposes its wired pairs; rotors do not', () => {
   const bp = bare.traceChar('A').layers.find((l) => l.kind === 'plugboard');
   assert.deepEqual(bp!.pairs, []);
 });
+
+test('14. numeric Ringstellung/positions: "01 14 21" ≡ "ANU", separators and padding accepted', () => {
+  const letters = make({
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'ANU',
+    rings: 'ANU',
+  });
+  const numeric = make({
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: '1 14 21',
+    rings: '01,14,21',
+  });
+  // Check the starting state BEFORE encoding (encoding advances the rotors).
+  assert.equal(numeric.windows, 'ANU');
+  assert.equal(numeric.snapshot().rings, 'ANU');
+  assert.equal(numeric.encode('ENIGMA'), letters.encode('ENIGMA'));
+
+  // Bounds and shape are enforced.
+  const base = { rotors: ['I', 'II', 'III'], reflector: 'B' };
+  assert.throws(() => make({ ...base, rings: '0 1 2' }), /1–26/);
+  assert.throws(() => make({ ...base, rings: '1 14 27' }), /1–26/);
+  assert.throws(() => make({ ...base, rings: '1 14' }), /Expected 3 numbers/);
+  assert.throws(() => make({ ...base, rings: '1 14 A' }), /all letters .* or all numbers/);
+});

@@ -75,11 +75,12 @@ enigma <command> [text] [flags]
 | `--rotors` | `-r` | `<list>` | `I,II,III` | Rotors left→right, chosen from `I`–`VIII`, e.g. `"I,II,III"`. |
 | `--reflector` | `-u` | `<B\|C>` | `B` | Reflector (Umkehrwalze). |
 | `--positions` | `-p` | `<letters>` | `AAA` | Grundstellung / start position, e.g. `"AAA"`. |
-| `--rings` | `-g` | `<letters>` | `AAA` | Ringstellung / ring setting, e.g. `"AAA"`. |
+| `--rings` | `-g` | `<letters\|numbers>` | `AAA` | Ringstellung / ring setting: letters `"AAA"` or, as on historical key sheets, numbers `"01 14 21"` (1 = A … 26 = Z). |
 | `--plugboard` | `-k` | `<pairs>` | none | Steckerbrett pairs, e.g. `"AB CD EF"`. |
-| `--speed` | `-s` | `<multiplier>` | `1` | Animation speed (animate mode): `1` = normal, `2` = twice as fast, `0.5` = half speed. |
+| `--speed` | `-s` | `<multiplier>` | `1` | Animation speed (animate and live): `1` = normal, `2` = twice as fast, `0.5` = half speed. |
 | `--key-file` | | `<path>` | | Load settings from a JSON key sheet. |
 | `--preset` | | `<name>` | | Use a named preset: `default`, `kriegsmarine`, `demo`. |
+| `--json` | | | | With `random`: print the key sheet as JSON, ready for `--key-file`. |
 
 Non-letter characters (spaces, digits, punctuation) pass through unchanged and, faithfully, do **not** advance the rotors — just as an operator would simply not press a key.
 
@@ -123,14 +124,26 @@ ATTACKATDAWN
 
 ```bash
 $ enigma random
-Rotors:     III I V
-Reflector:  B
-Rings:      KDA
-Position:   XQM
-Plugboard:  BY EQ FL IR JW MS
+┌──────────────────────────────────┐
+│  ENIGMA M3 KEY SHEET             │
+├──────────────────────────────────┤
+│  Rotors     VIII I II            │
+│  Reflector  UKW-B                │
+│  Positions  CLE                  │
+│  Rings      YYZ                  │
+│  Plugboard  GV ME BX CS JQ       │
+└──────────────────────────────────┘
 ```
 
-Feed those settings straight in via the flags above.
+Feed those settings straight in via the flags above — or generate the sheet as JSON and use it directly:
+
+```bash
+$ enigma random --json > key.json
+$ enigma --key-file key.json "WEATHER REPORT"
+YMKZKQG OWWLPQ
+$ enigma --key-file key.json "YMKZKQG OWWLPQ"
+WEATHER REPORT
+```
 
 ### The animated signal path
 
@@ -150,7 +163,7 @@ $ enigma live
 $ enigma live --preset kriegsmarine --speed 2
 ```
 
-`live` turns your terminal into a working Enigma you **type into**. Each key you press flows through the machine on screen — the rotors step, the signal traces its path, the lamp lights — while your plaintext and the accumulating ciphertext build up in two panels. **Backspace** undoes a keystroke (the machine is rebuilt and the remaining text replayed, since a real Enigma can't step backwards), and **`q`**, **`Esc`**, or **Ctrl-C** quit and print the full transcript. It needs an interactive terminal (a TTY).
+`live` turns your terminal into a working Enigma you **type into**. Each key you press flows through the machine on screen — the rotors step, the signal traces its path, the lamp lights — while your plaintext and the accumulating ciphertext build up in two panels. You can also **paste** whole messages: every pasted letter runs through the machine in order, and the last one is animated. **Backspace** undoes a keystroke (the machine is rebuilt and the remaining text replayed, since a real Enigma can't step backwards), and **`q`**, **`Esc`**, or **Ctrl-C** quit and print the full transcript. It needs an interactive terminal (a TTY).
 
 ---
 
@@ -170,10 +183,10 @@ $ enigma live --preset kriegsmarine --speed 2
 
 ## Library use
 
-The core machine ships as a plain, dependency-free library. Import it directly (note the `.js` extension — this is an ESM NodeNext project):
+The core machine ships as a plain, dependency-free library through the package's main export:
 
 ```ts
-import { EnigmaMachine } from 'enigma/core/machine.js';
+import { EnigmaMachine } from 'enigma-cli';
 
 const enigma = new EnigmaMachine({
   rotors: ['I', 'II', 'III'],

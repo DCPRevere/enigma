@@ -14,9 +14,9 @@ export interface MachineConfig {
   rotors: string[];
   /** Reflector name, 'B' or 'C'. */
   reflector: string;
-  /** Grundstellung: window letters left→right, e.g. 'AAA'. */
+  /** Grundstellung: window letters left→right, e.g. 'AAA', or numbers 1–26, e.g. '1 1 1'. */
   positions?: string;
-  /** Ringstellung: ring letters left→right, e.g. 'AAA'. Digits 1-26 also ok via parseSettings. */
+  /** Ringstellung: ring letters left→right, e.g. 'AAA', or numbers 1–26, e.g. '01 14 21'. */
   rings?: string;
   /** Plugboard spec, e.g. 'AB CD EF'. */
   plugboard?: string;
@@ -351,13 +351,43 @@ export class EnigmaMachine {
   }
 }
 
+/**
+ * Normalise a positions/rings setting to `count` window letters. Accepts the
+ * letter form ('AAA', 'A A A') or the numeric form historical key sheets used
+ * for the Ringstellung ('01 14 21', '1,14,21' — 1 = A … 26 = Z). Mixing the
+ * two forms is rejected.
+ */
 function normaliseTriple(
   value: string | undefined,
   count: number,
   what: string,
 ): string {
   if (!value) return 'A'.repeat(count);
-  const v = value.toUpperCase().replace(/\s+/g, '');
+
+  if (/\d/.test(value)) {
+    const tokens = value.trim().split(/[\s,\-]+/).filter(Boolean);
+    if (!tokens.every((t) => /^\d{1,2}$/.test(t))) {
+      throw new Error(
+        `${what} must be all letters ("AAA") or all numbers 1–26 ("01 14 21"), got "${value}".`,
+      );
+    }
+    if (tokens.length !== count) {
+      throw new Error(
+        `Expected ${count} numbers for ${what}, got "${value}" (${tokens.length}).`,
+      );
+    }
+    return tokens
+      .map((t) => {
+        const n = Number(t);
+        if (n < 1 || n > 26) {
+          throw new Error(`${what} numbers must be 1–26, got "${t}".`);
+        }
+        return toChar(n - 1);
+      })
+      .join('');
+  }
+
+  const v = value.toUpperCase().replace(/[\s,\-]+/g, '');
   if (v.length !== count) {
     throw new Error(
       `Expected ${count} letters for ${what}, got "${value}" (${v.length}).`,

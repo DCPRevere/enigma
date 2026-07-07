@@ -83,9 +83,12 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
   // a new key clears the old one (snap-to-complete, no backlog).
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
-  // Latest plaintext, read synchronously inside keystroke handling for rebuilds.
+  // Authoritative buffers, updated SYNCHRONOUSLY inside the keystroke handler.
+  // Several keys can arrive in one stdin chunk (a paste, or fast typing) before
+  // React re-renders, so the render-closure state would be stale; these refs
+  // are what backspace rebuilds and the exit transcript read from.
   const plaintextRef = useRef('');
-  plaintextRef.current = plaintext;
+  const ciphertextRef = useRef('');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -127,7 +130,10 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
     // Quit: q, Escape, or Ctrl-C.
     if (key.escape || (key.ctrl && input === 'c') || input === 'q') {
       clearTimer();
-      onExit?.({ plaintext: plaintextRef.current, ciphertext });
+      onExit?.({
+        plaintext: plaintextRef.current,
+        ciphertext: ciphertextRef.current,
+      });
       exit();
       return;
     }
@@ -146,6 +152,8 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
       }
       const nextCipher = rebuilt.encode(nextPlain);
       machineRef.current = rebuilt;
+      plaintextRef.current = nextPlain;
+      ciphertextRef.current = nextCipher;
 
       // Recompute a static trace for the last remaining char (no animation).
       clearTimer();
@@ -168,27 +176,44 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
       return;
     }
 
-    // A single printable character.
-    if (input && input.length === 1) {
-      const upper = input.toUpperCase();
-      const isLetter = upper >= 'A' && upper <= 'Z';
+    // Printable input. May be SEVERAL characters at once: a paste arrives as a
+    // single useInput call carrying the whole pasted string. Feed every
+    // character through the machine in order; only the LAST letter's trace is
+    // animated (animating a backlog per pasted key would drag).
+    if (input && input.length > 0) {
+      let plainAdd = '';
+      let cipherAdd = '';
+      let lastTrace: Trace | null = null;
 
-      if (isLetter) {
-        const trace = machine.traceChar(upper);
-        setPlaintext((p) => p + input);
-        setCiphertext((c) => c + trace.output);
-        setWindows(machine.windows);
-        setStepped(trace.stepped);
-        animate(trace);
-      } else {
-        // Non-letter (space, punctuation): passes through unchanged and does
-        // NOT advance the rotors — so leave the machine state and the current
-        // signal-path view exactly as they are, just append the character to
-        // the buffers. (Overwriting currentTrace with the empty non-letter
-        // trace would blank the rotor bank / path / lamp — the bug we avoid.)
-        setPlaintext((p) => p + input);
-        setCiphertext((c) => c + input);
+      for (const ch of input) {
+        const upper = ch.toUpperCase();
+        if (upper >= 'A' && upper <= 'Z') {
+          lastTrace = machine.traceChar(upper);
+          plainAdd += ch;
+          cipherAdd += lastTrace.output;
+        } else if (ch.charCodeAt(0) >= 32) {
+          // Non-letter (space, punctuation): passes through unchanged and
+          // does NOT advance the rotors — like an operator not pressing a
+          // key. Control characters are dropped.
+          plainAdd += ch;
+          cipherAdd += ch;
+        }
       }
+
+      if (plainAdd.length === 0) return;
+      plaintextRef.current += plainAdd;
+      ciphertextRef.current += cipherAdd;
+      setPlaintext(plaintextRef.current);
+      setCiphertext(ciphertextRef.current);
+
+      if (lastTrace) {
+        setWindows(machine.windows);
+        setStepped(lastTrace.stepped);
+        animate(lastTrace);
+      }
+      // A purely non-letter chunk leaves the machine state and the current
+      // signal-path view exactly as they are. (Overwriting currentTrace with
+      // an empty non-letter trace would blank the rotor bank / path / lamp.)
     }
   });
 
