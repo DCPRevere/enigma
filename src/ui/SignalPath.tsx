@@ -207,27 +207,13 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
           full fixed wiring, with BOTH ends of the used pair lit — the reflector
           wires letters in pairs (X↔J), which is what makes the machine
           reciprocal and why no letter can ever encode to itself. */}
-      <Box marginTop={1} flexDirection="column">
-        <Box flexDirection="row">
-          <Text
-            color={reflLit ? THEME.reflector : THEME.reflectorDim}
-            bold
-            backgroundColor={reflHot ? THEME.litBg : undefined}
-          >
-            {`══ ${reflStep ? reflStep.label : 'UKW'} ══`}
-          </Text>
-          {reflIn != null && reflOut != null ? (
-            <Text color={reflLit ? THEME.reflector : THEME.reflectorDim}>
-              {`  ${toChar(reflIn)} ↔ ${toChar(reflOut)}   turns the signal around (letters wired in pairs)`}
-            </Text>
-          ) : null}
-        </Box>
-        {reflWiring ? (
+      {reflWiring ? (
+        <Box marginTop={1}>
           <LayerMap
             title={`Reflector ${reflName}`}
             subtitle={
               reflIn != null && reflOut != null
-                ? `${toChar(reflIn)} ↔ ${toChar(reflOut)}  (same pair both ways)`
+                ? `${toChar(reflIn)} ↔ ${toChar(reflOut)}  (turns the signal around — same pair both ways)`
                 : undefined
             }
             inRow={ALPHABET}
@@ -240,8 +226,8 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
             returnHot={reflHot}
             dimmed={!reflLit}
           />
-        ) : null}
-      </Box>
+        </Box>
+      ) : null}
 
       {/* Prominent input → output summary. */}
       <Box marginTop={1}>
