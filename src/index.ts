@@ -7,6 +7,7 @@ export type {
   MachineConfig,
   Trace,
   TraceStep,
+  TraceLayer,
 } from './core/machine.js';
 export { Rotor } from './core/rotor.js';
 export { Plugboard } from './core/plugboard.js';

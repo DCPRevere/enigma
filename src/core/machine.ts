@@ -41,11 +41,47 @@ export interface TraceStep {
   char: string;
 }
 
+/**
+ * A single scrambling layer (plugboard or a rotor) as it behaved on ONE
+ * keypress: its full 26-letter substitution AT that keypress's state, plus the
+ * specific wire the signal used going in (forward) and coming back (return).
+ *
+ * `map` is the EFFECTIVE forward substitution: map[i] is the 0..25 contact that
+ * input contact i leaves on, with the rotor's live position and ring already
+ * folded in. So for a rotor that has stepped, `map` is the wiring it ACTUALLY
+ * applied this keypress — not its window-A identity — which keeps any UI drawn
+ * from it truthful. The return pass is the inverse of this same `map`.
+ */
+export interface TraceLayer {
+  kind: 'plugboard' | 'rotor';
+  /** Display label, e.g. 'Plugboard' or 'III'. */
+  label: string;
+  /** For a rotor, the window letter shown during this keypress; else ''. */
+  window: string;
+  /** Effective forward map: map[inContact] = outContact (0..25), 26 entries. */
+  map: number[];
+  /** Forward pass: contact entering this layer (right/keyboard side). */
+  forwardIn: number;
+  /** Forward pass: contact leaving toward the reflector. */
+  forwardOut: number;
+  /** Return pass: contact entering from the reflector side. */
+  returnIn: number;
+  /** Return pass: contact leaving toward the keyboard/lamp. */
+  returnOut: number;
+}
+
 /** The complete, ordered signal path for a single keypress. */
 export interface Trace {
   input: string;
   output: string;
   steps: TraceStep[];
+  /**
+   * The scrambling layers in physical order from the keyboard inward:
+   * plugboard, then rotors right→left (rightmost first, leftmost/nearest the
+   * reflector last). Each carries its effective mapping and the wires used on
+   * the forward and return passes. Empty for non-letter inputs.
+   */
+  layers: TraceLayer[];
   /** Window letters left→right after stepping (the state during encoding). */
   windows: string;
   /** Which rotors advanced on this keypress (left→right booleans). */
@@ -186,6 +222,7 @@ export class EnigmaMachine {
         input: ch,
         output: ch,
         steps: [],
+        layers: [],
         windows: this.windows,
         stepped: new Array(this.rotors.length).fill(false),
       };
@@ -222,9 +259,72 @@ export class EnigmaMachine {
       input: upper,
       output: toChar(c),
       steps,
+      layers: this.buildLayers(steps),
       windows: this.windows,
       stepped,
     };
+  }
+
+  /**
+   * Build the per-layer view from a completed step list, capturing each layer's
+   * EFFECTIVE forward map at the current (already-stepped) rotor state plus the
+   * exact wires the forward and return passes used. Physical order: plugboard
+   * first, then rotors right→left (rightmost first).
+   *
+   * The signal enters a layer on the previous step's contact, so for step index
+   * `i` the incoming contact is `steps[i-1].contact` and the outgoing is
+   * `steps[i].contact`.
+   */
+  private buildLayers(steps: TraceStep[]): TraceLayer[] {
+    const n = this.rotors.length;
+    const idxIn = (stage: TraceStep['stage'], label?: string) =>
+      steps.findIndex((s) => s.stage === stage && (label === undefined || s.label === label));
+
+    const layers: TraceLayer[] = [];
+
+    // Plugboard: identity except for its wired pairs; involution, so the same
+    // map serves both directions.
+    const plugMap = Array.from({ length: 26 }, (_, k) => this.plugboard.forward(k));
+    const pfi = idxIn('plugboard-in');
+    const pfo = pfi; // out contact is this step's own contact
+    const pri = idxIn('plugboard-out');
+    layers.push({
+      kind: 'plugboard',
+      label: 'Plugboard',
+      window: '',
+      map: plugMap,
+      forwardIn: steps[pfi - 1].contact,
+      forwardOut: steps[pfo].contact,
+      returnIn: steps[pri - 1].contact,
+      returnOut: steps[pri].contact,
+    });
+
+    // Rotors, physical order right→left (the order the forward pass visits them).
+    for (let phys = 0; phys < n; phys++) {
+      const rotor = this.rotors[n - 1 - phys]; // rightmost first
+      const label = `Rotor ${rotor.spec.name}`;
+      const map = Array.from({ length: 26 }, (_, k) => rotor.forward(k));
+      // forward rotor-in step for this rotor
+      const fi = steps.findIndex(
+        (s, i) => s.stage === 'rotor-in' && s.label === label && i > 0,
+      );
+      // return rotor-out step for this rotor
+      const ri = steps.findIndex(
+        (s, i) => s.stage === 'rotor-out' && s.label === label && i > 0,
+      );
+      layers.push({
+        kind: 'rotor',
+        label: rotor.spec.name,
+        window: rotor.windowChar,
+        map,
+        forwardIn: steps[fi - 1].contact,
+        forwardOut: steps[fi].contact,
+        returnIn: steps[ri - 1].contact,
+        returnOut: steps[ri].contact,
+      });
+    }
+
+    return layers;
   }
 
   /** Encode a whole string. Non-letters pass through. */

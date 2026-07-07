@@ -1,7 +1,9 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import { THEME, passOfStage, passColor } from './theme.js';
-import type { Trace, TraceStep } from '../core/machine.js';
+import { THEME } from './theme.js';
+import { ALPHABET, toChar } from '../core/constants.js';
+import LayerMap from './LayerMap.js';
+import type { Trace, TraceLayer } from '../core/machine.js';
 
 export interface SignalPathProps {
   /** The full trace for the current character. */
@@ -10,70 +12,49 @@ export interface SignalPathProps {
   revealedSteps: number;
 }
 
-/** A short bracketed label for a step, e.g. '[III]', '[Plug]', '(UKW-B)'. */
-function shortLabel(step: TraceStep): string {
-  switch (step.stage) {
-    case 'input':
-      return 'KBD';
-    case 'plugboard-in':
-    case 'plugboard-out':
-      return 'Plug';
-    case 'rotor-in':
-    case 'rotor-out':
-      return step.label.replace('Rotor ', '');
-    case 'reflector':
-      return step.label; // UKW-B
-    case 'output':
-      return 'Lamp';
-  }
+/**
+ * The forward and return step indices (into trace.steps) for one layer, found
+ * robustly by matching the step's stage + label rather than by index maths.
+ * The forward wire lights once revealedSteps passes forwardStep; the return
+ * wire once it passes returnStep.
+ */
+interface LayerTiming {
+  forwardStep: number;
+  returnStep: number;
 }
 
-/** One node in the path: the component label above, the wire letter below. */
-const Node: React.FC<{
-  step: TraceStep;
-  current: boolean;
-}> = ({ step, current }) => {
-  const pass = passOfStage(step.stage);
-  const reflector = step.stage === 'reflector';
-  const restColor = passColor(pass);
-  const color = current ? THEME.glowHot : restColor;
-  const bracket = reflector ? ['(', ')'] : ['[', ']'];
-  return (
-    <Box flexDirection="column" alignItems="center" marginRight={0}>
-      <Text color={current ? THEME.glow : THEME.textDim}>
-        {bracket[0]}
-        {shortLabel(step)}
-        {bracket[1]}
-      </Text>
-      <Box paddingX={1}>
-        <Text bold color={color} backgroundColor={current ? THEME.litBg : undefined}>
-          {step.char}
-        </Text>
-      </Box>
-    </Box>
-  );
-};
-
-/** The connecting arrow between two nodes. */
-const Arrow: React.FC<{ active: boolean }> = ({ active }) => (
-  <Box flexDirection="column" alignItems="center" marginRight={0}>
-    <Text> </Text>
-    <Text color={active ? THEME.glow : THEME.wireDim}>─▶</Text>
-  </Box>
-);
+function layerTiming(steps: Trace['steps'], layer: TraceLayer): LayerTiming {
+  if (layer.kind === 'plugboard') {
+    return {
+      forwardStep: steps.findIndex((s) => s.stage === 'plugboard-in'),
+      returnStep: steps.findIndex((s) => s.stage === 'plugboard-out'),
+    };
+  }
+  const label = `Rotor ${layer.label}`;
+  return {
+    forwardStep: steps.findIndex((s) => s.stage === 'rotor-in' && s.label === label),
+    returnStep: steps.findIndex((s) => s.stage === 'rotor-out' && s.label === label),
+  };
+}
 
 /**
- * Visualises a Trace step-by-step. Reveals `revealedSteps` steps; the most
- * recently revealed node glows. Wraps gracefully via flexWrap. When fully
- * revealed, shows the prominent 'input → output' summary with the lit lamp.
+ * Visualises a Trace as a vertical stack of full 26-letter substitution tables
+ * — one per layer in physical order — with the reflector shown as the
+ * turnaround between the downward (forward) and upward (return) passes. Each
+ * layer lights TWICE: once for its forward wire, once for its return wire, the
+ * return being the same table read in reverse. Reveal is driven by
+ * `revealedSteps`; the most recently revealed wire glows hottest.
  */
 const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
-  const total = trace.steps.length;
+  const steps = trace.steps;
+  const total = steps.length;
   const shown = Math.max(0, Math.min(revealedSteps, total));
   const fullyRevealed = total > 0 && shown >= total;
+  // Index of the most recently revealed step (the current, hottest one).
+  const currentIndex = shown - 1;
 
   // Non-letter: no electrical path.
-  if (total === 0) {
+  if (total === 0 || trace.layers.length === 0) {
     return (
       <Box
         borderStyle="round"
@@ -97,7 +78,13 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
     );
   }
 
-  const currentIndex = shown - 1;
+  // Reflector: the turnaround. Its step is the one with stage 'reflector'.
+  const reflIdx = steps.findIndex((s) => s.stage === 'reflector');
+  const reflStep = reflIdx >= 0 ? steps[reflIdx] : null;
+  const reflIn = reflIdx > 0 ? steps[reflIdx - 1].contact : null;
+  const reflOut = reflStep ? reflStep.contact : null;
+  const reflLit = reflIdx >= 0 && shown > reflIdx;
+  const reflHot = reflIdx >= 0 && currentIndex === reflIdx;
 
   return (
     <Box
@@ -109,17 +96,57 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
       <Text color={THEME.brass} bold>
         {' SIGNAL PATH '}
       </Text>
+      <Text color={THEME.textDim}>
+        {'down '}
+        <Text color={THEME.amber}>▼</Text>
+        {' into the reflector, back up '}
+        <Text color={THEME.reflector}>▲</Text>
+        {' through the same tables'}
+      </Text>
 
-      <Box flexDirection="row" flexWrap="wrap" alignItems="flex-start">
-        {trace.steps.slice(0, shown).map((step, i) => {
-          const isCurrent = i === currentIndex;
-          return (
-            <Box key={i} flexDirection="row" alignItems="flex-start">
-              {i > 0 ? <Arrow active={isCurrent} /> : null}
-              <Node step={step} current={isCurrent} />
-            </Box>
-          );
-        })}
+      {trace.layers.map((layer, i) => {
+        const timing = layerTiming(steps, layer);
+        const forwardLit = timing.forwardStep >= 0 && shown > timing.forwardStep;
+        const returnLit = timing.returnStep >= 0 && shown > timing.returnStep;
+        const forwardHot = currentIndex === timing.forwardStep;
+        const returnHot = currentIndex === timing.returnStep;
+
+        const title = layer.kind === 'plugboard' ? 'Plugboard' : `Rotor ${layer.label}`;
+        const subtitle =
+          layer.kind === 'plugboard'
+            ? `straight-through except wired pairs   (${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)})`
+            : `window ${layer.window}   (${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)}  back ${toChar(layer.returnIn)} ▸ ${toChar(layer.returnOut)})`;
+
+        return (
+          <LayerMap
+            key={i}
+            title={title}
+            subtitle={subtitle}
+            inRow={ALPHABET}
+            outRow={layer.map.map(toChar).join('')}
+            forwardCol={forwardLit ? layer.forwardIn : null}
+            returnCol={returnLit ? layer.returnOut : null}
+            forwardHot={forwardHot}
+            returnHot={returnHot}
+            dimmed={!forwardLit}
+          />
+        );
+      })}
+
+      {/* Reflector strip: the turnaround between the down and up passes. */}
+      <Box marginTop={1}>
+        <Text
+          color={reflLit ? THEME.reflector : THEME.reflectorDim}
+          bold
+          backgroundColor={reflHot ? THEME.litBg : undefined}
+        >
+          {`══ ${reflStep ? reflStep.label : 'UKW'} ══`}
+        </Text>
+        {reflIn != null && reflOut != null ? (
+          <Text color={reflLit ? THEME.reflector : THEME.reflectorDim}>
+            {`  ${toChar(reflIn)} ▸ ${toChar(reflOut)}   reflects the signal back through the rotors`}
+          </Text>
+        ) : null}
       </Box>
 
       {/* Prominent input → output summary. */}

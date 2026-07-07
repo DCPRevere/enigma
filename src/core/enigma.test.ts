@@ -207,3 +207,45 @@ test('10. double-notch rotor VI constructs and round-trips reciprocally', () => 
   const back = make(config).encode(cipher);
   assert.equal(back, plaintext);
 });
+
+test('11. trace.layers are truthful: effective map reproduces forward wire and return is its inverse', () => {
+  const m = make({
+    rotors: ['I', 'II', 'III'],
+    reflector: 'B',
+    positions: 'AAA',
+    rings: 'BCD', // non-trivial rings so the effective map != window-A wiring
+  });
+  // Encode several chars so rotors have actually stepped (window != A).
+  m.traceChar('X');
+  m.traceChar('Y');
+  const t = m.traceChar('H');
+
+  assert.ok(t.layers.length === 4, 'plugboard + 3 rotors');
+  for (const L of t.layers) {
+    assert.equal(L.map.length, 26);
+    // The effective forward map must reproduce the wire the signal actually used.
+    assert.equal(
+      L.map[L.forwardIn],
+      L.forwardOut,
+      `${L.label}: effective map must reproduce the forward wire`,
+    );
+    // The return pass is the inverse of the SAME map.
+    assert.equal(
+      L.map[L.returnOut],
+      L.returnIn,
+      `${L.label}: return wire must be the inverse of the same map`,
+    );
+  }
+
+  // A rotor that has stepped must expose a window other than 'A' here, proving
+  // we captured the stepped (effective) wiring rather than the identity.
+  const rightmost = t.layers.find((l) => l.kind === 'rotor' && l.label === 'III');
+  assert.ok(rightmost && rightmost.window !== 'A', 'rightmost rotor has stepped');
+});
+
+test('12. trace.layers is empty for non-letter input', () => {
+  const m = make({ rotors: ['I', 'II', 'III'], reflector: 'B' });
+  const t = m.traceChar(' ');
+  assert.deepEqual(t.layers, []);
+  assert.deepEqual(t.steps, []);
+});
