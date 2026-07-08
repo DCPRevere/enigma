@@ -149,7 +149,9 @@ const AnimatedEnigma: React.FC<AnimatedEnigmaProps> = ({
       }, pause);
     };
 
-    // Kick off after a short beat so the initial (pre-first-key) state shows.
+    // Kick off after a short beat so the viewer can orient before wires
+    // start lighting. (The rotor windows already show the first keypress's
+    // post-step state — the trace is computed key-down.)
     schedule(tick, speedMs);
 
     return () => {

@@ -311,3 +311,87 @@ test('property: trace steps are well-formed (first input, last output, output ma
     { numRuns: RUNS },
   );
 });
+
+test('property: EVERY declared plugboard pair is actually wired, both ways', () => {
+  // The involution property alone cannot catch a board that wires only some
+  // of its pairs (identity is an involution too) — assert each pair swaps.
+  fc.assert(
+    fc.property(arbPlugboard, (spec) => {
+      // arbPlugboard yields the spec-string form ("AB CD EF").
+      const board = Plugboard.parse(spec);
+      const pairs = spec.length === 0 ? [] : spec.split(' ');
+      const paired = new Set(pairs.join(''));
+      for (const pair of pairs) {
+        const [a, b] = pair;
+        assert.equal(board.encodeChar(a), b, `${a} must map to ${b}`);
+        assert.equal(board.encodeChar(b), a, `${b} must map to ${a}`);
+      }
+      for (const ch of ALPHABET) {
+        if (!paired.has(ch)) {
+          assert.equal(board.encodeChar(ch), ch, `unplugged ${ch} must pass through`);
+        }
+      }
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+test('property: lowercase input encodes identically to uppercase', () => {
+  fc.assert(
+    fc.property(
+      arbConfigVariable,
+      arbNonEmptyMessage(),
+      fc.array(fc.boolean(), { minLength: 0, maxLength: 60 }),
+      (config, msg, flips) => {
+        // Randomly flip letters to lowercase; output must be unchanged.
+        const mixed = Array.from(msg)
+          .map((ch, i) => (flips[i % Math.max(flips.length, 1)] ? ch.toLowerCase() : ch))
+          .join('');
+        const upper = new EnigmaMachine(config).encode(msg);
+        const cased = new EnigmaMachine(config).encode(mixed);
+        assert.equal(cased, upper);
+      },
+    ),
+    { numRuns: RUNS },
+  );
+});
+
+test('property: 2-rotor machine — left rotor advances exactly when carried', () => {
+  // No historical M3 had two rotors, but the constructor accepts it, so the
+  // generalised stepping contract must hold: the left rotor advances iff the
+  // right rotor was on a turnover, or the left rotor itself was (pawl rule).
+  fc.assert(
+    fc.property(
+      fc.constantFrom('I', 'II', 'III', 'IV', 'V'),
+      fc.constantFrom('VI', 'VII', 'VIII'),
+      arbLetter,
+      arbLetter,
+      (leftName, rightName, leftPos, rightPos) => {
+        const m = new EnigmaMachine({
+          rotors: [leftName, rightName],
+          reflector: 'B',
+          positions: leftPos + rightPos,
+          rings: 'AA',
+        });
+        const rightAtTurn = ROTORS[rightName].turnovers.includes(rightPos);
+        const leftAtTurn = ROTORS[leftName].turnovers.includes(leftPos);
+        const before = m.windows;
+        m.encodeChar('A');
+        const after = m.windows;
+        // Right rotor always advances by exactly one.
+        assert.equal(toIndex(after[1]), mod26(toIndex(before[1]) + 1));
+        // Left rotor advances iff carried.
+        const leftAdvanced = after[0] !== before[0];
+        assert.equal(
+          leftAdvanced,
+          rightAtTurn || leftAtTurn,
+          `left rotor advance mismatch at ${before} (rightAtTurn=${rightAtTurn}, leftAtTurn=${leftAtTurn})`,
+        );
+        if (leftAdvanced) {
+          assert.equal(toIndex(after[0]), mod26(toIndex(before[0]) + 1));
+        }
+      },
+    ),
+    { numRuns: RUNS },
+  );
+});

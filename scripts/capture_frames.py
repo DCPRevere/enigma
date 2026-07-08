@@ -4,6 +4,10 @@ each screen-clear so we can turn them into an animated SVG. Writes raw frames
 (with ANSI intact) to a JSON list."""
 import os, pty, select, time, re, json, sys
 
+# Repo root = the parent of this script's directory, so the capture works
+# from any checkout location.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 TEXT = sys.argv[1] if len(sys.argv) > 1 else "ENIGMA"
 SPEED = sys.argv[2] if len(sys.argv) > 2 else "3"
 OUT = sys.argv[3] if len(sys.argv) > 3 else "/tmp/frames.json"
@@ -11,7 +15,7 @@ CMD = ["node", "dist/cli.js", "animate", TEXT, "--speed", SPEED]
 
 pid, fd = pty.fork()
 if pid == 0:
-    os.chdir("/home/ae/src/dcprevere/enigma")
+    os.chdir(REPO_ROOT)
     os.environ["COLUMNS"] = "82"
     os.environ["LINES"] = "48"
     os.execvp(CMD[0], CMD)

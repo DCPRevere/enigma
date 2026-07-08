@@ -127,8 +127,11 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
   };
 
   useInput((input, key) => {
-    // Quit: q, Escape, or Ctrl-C.
-    if (key.escape || (key.ctrl && input === 'c') || input === 'q') {
+    // Quit: Escape or Ctrl-C. Deliberately NOT a letter key — 'q' must be
+    // typeable ("QUICK BROWN FOX"). Ctrl-C only reaches us because live mode
+    // renders with exitOnCtrlC: false; ink's default handler would exit
+    // before this callback and the transcript would never print.
+    if (key.escape || (key.ctrl && input === 'c')) {
       clearTimer();
       onExit?.({
         plaintext: plaintextRef.current,
@@ -143,7 +146,11 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
 
     if (key.backspace || key.delete) {
       // Rebuild from the ORIGINAL config and replay the remaining plaintext.
-      const nextPlain = plaintextRef.current.slice(0, -1);
+      // Work in code points, not UTF-16 units: a String#slice(0, -1) would
+      // split a surrogate pair (emoji) and corrupt both buffers.
+      const chars = Array.from(plaintextRef.current);
+      const nextChars = chars.slice(0, -1);
+      const nextPlain = nextChars.join('');
       let rebuilt: EnigmaMachine;
       try {
         rebuilt = new EnigmaMachine(config);
@@ -158,13 +165,13 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
       // Recompute a static trace for the last remaining char (no animation).
       clearTimer();
       let lastTrace: Trace | null = null;
-      if (nextPlain.length > 0) {
+      if (nextChars.length > 0) {
         // Replay to get the last char's trace with correct pre-state.
         const replay = new EnigmaMachine(config);
-        for (let i = 0; i < nextPlain.length - 1; i++) {
-          replay.encodeChar(nextPlain[i]);
+        for (let i = 0; i < nextChars.length - 1; i++) {
+          replay.encodeChar(nextChars[i]);
         }
-        lastTrace = replay.traceChar(nextPlain[nextPlain.length - 1]);
+        lastTrace = replay.traceChar(nextChars[nextChars.length - 1]);
       }
 
       setPlaintext(nextPlain);
@@ -187,14 +194,16 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
 
       for (const ch of input) {
         const upper = ch.toUpperCase();
-        if (upper >= 'A' && upper <= 'Z') {
+        const code = ch.charCodeAt(0);
+        if (upper.length === 1 && upper >= 'A' && upper <= 'Z') {
           lastTrace = machine.traceChar(upper);
           plainAdd += ch;
           cipherAdd += lastTrace.output;
-        } else if (ch.charCodeAt(0) >= 32) {
+        } else if (code >= 32 && code !== 127 && (code < 0x80 || code > 0x9f)) {
           // Non-letter (space, punctuation): passes through unchanged and
           // does NOT advance the rotors — like an operator not pressing a
-          // key. Control characters are dropped.
+          // key. Control characters are dropped: C0 (< 32), DEL (127) and
+          // the C1 range (0x80–0x9F).
           plainAdd += ch;
           cipherAdd += ch;
         }
@@ -224,7 +233,7 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
           Configuration error
         </Text>
         <Text color={THEME.text}>{error}</Text>
-        <Text color={THEME.textDim}>press q or Esc to quit</Text>
+        <Text color={THEME.textDim}>press Esc to quit</Text>
       </Box>
     );
   }
@@ -267,7 +276,7 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
           <Text color={THEME.text}>{ringChars}</Text>
         </Text>
         <Text color={THEME.textDim}>
-          type to encrypt · Backspace to undo · q or Esc to quit
+          type to encrypt · Backspace to undo · Esc or Ctrl-C to quit
         </Text>
       </Box>
 

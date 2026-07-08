@@ -24,9 +24,9 @@ export interface RawSettings {
   /** Rotor names, either an array or a comma/space-separated string. */
   rotors?: string | string[];
   reflector?: string;
-  /** Grundstellung / start window letters (aka 'grund'/'start'). */
+  /** Grundstellung / start window letters. */
   positions?: string;
-  /** Ringstellung letters (aka 'ring'). */
+  /** Ringstellung, letters or numbers 1–26. */
   rings?: string;
   plugboard?: string;
 }
@@ -55,8 +55,11 @@ export function resolveConfig(raw: RawSettings): MachineConfig {
   return {
     rotors,
     reflector: raw.reflector ?? DEFAULT_CONFIG.reflector,
-    positions: raw.positions ?? DEFAULT_CONFIG.positions,
-    rings: raw.rings ?? DEFAULT_CONFIG.rings,
+    // Scale the positions/rings defaults to the rotor count, so e.g. a
+    // 4-rotor machine with no -p flag gets 'AAAA' rather than a confusing
+    // "Expected 4 letters, got AAA" error about a value the user never set.
+    positions: raw.positions ?? 'A'.repeat(rotors.length),
+    rings: raw.rings ?? 'A'.repeat(rotors.length),
     plugboard: raw.plugboard ?? DEFAULT_CONFIG.plugboard,
   };
 }
@@ -88,11 +91,39 @@ export function loadKeyFile(path: string): RawSettings {
 
   const obj = parsed as Record<string, unknown>;
   const out: RawSettings = {};
-  if (obj.rotors !== undefined) out.rotors = obj.rotors as string | string[];
-  if (obj.reflector !== undefined) out.reflector = obj.reflector as string;
-  if (obj.positions !== undefined) out.positions = obj.positions as string;
-  if (obj.rings !== undefined) out.rings = obj.rings as string;
-  if (obj.plugboard !== undefined) out.plugboard = obj.plugboard as string;
+
+  // Validate field TYPES here with friendly errors: a mistyped key file
+  // (e.g. {"rotors": 42}) would otherwise surface a raw TypeError like
+  // "rotors.split is not a function" from deep inside the config layer.
+  const describe = (v: unknown): string =>
+    Array.isArray(v) ? 'an array' : v === null ? 'null' : `a ${typeof v}`;
+  const asString = (field: string, v: unknown): string => {
+    if (typeof v !== 'string') {
+      throw new Error(
+        `Key file "${path}": "${field}" must be a string, got ${describe(v)}.`,
+      );
+    }
+    return v;
+  };
+
+  if (obj.rotors !== undefined) {
+    if (typeof obj.rotors === 'string') {
+      out.rotors = obj.rotors;
+    } else if (
+      Array.isArray(obj.rotors) &&
+      obj.rotors.every((r) => typeof r === 'string')
+    ) {
+      out.rotors = obj.rotors as string[];
+    } else {
+      throw new Error(
+        `Key file "${path}": "rotors" must be a string ("I II III") or an array of strings, got ${describe(obj.rotors)}.`,
+      );
+    }
+  }
+  if (obj.reflector !== undefined) out.reflector = asString('reflector', obj.reflector);
+  if (obj.positions !== undefined) out.positions = asString('positions', obj.positions);
+  if (obj.rings !== undefined) out.rings = asString('rings', obj.rings);
+  if (obj.plugboard !== undefined) out.plugboard = asString('plugboard', obj.plugboard);
   return out;
 }
 

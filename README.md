@@ -163,7 +163,7 @@ $ enigma live
 $ enigma live --preset kriegsmarine --speed 2
 ```
 
-`live` turns your terminal into a working Enigma you **type into**. Each key you press flows through the machine on screen — the rotors step, the signal traces its path, the lamp lights — while your plaintext and the accumulating ciphertext build up in two panels. You can also **paste** whole messages: every pasted letter runs through the machine in order, and the last one is animated. **Backspace** undoes a keystroke (the machine is rebuilt and the remaining text replayed, since a real Enigma can't step backwards), and **`q`**, **`Esc`**, or **Ctrl-C** quit and print the full transcript. It needs an interactive terminal (a TTY).
+`live` turns your terminal into a working Enigma you **type into**. Each key you press flows through the machine on screen — the rotors step, the signal traces its path, the lamp lights — while your plaintext and the accumulating ciphertext build up in two panels. You can also **paste** whole messages: every pasted letter runs through the machine in order, and the last one is animated. **Backspace** undoes a keystroke (the machine is rebuilt and the remaining text replayed, since a real Enigma can't step backwards), and **`Esc`** or **Ctrl-C** quits and prints the full transcript. It needs an interactive terminal (a TTY).
 
 ---
 

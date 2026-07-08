@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * enigma-cli entry point. Parses flags/commands with meow, resolves a
- * MachineConfig, and dispatches to the default encrypt/decrypt action, an ink
- * animation, or a random key-sheet generator.
+ * MachineConfig, and dispatches to the default encrypt/decrypt action, the
+ * ink animation, the interactive live mode, or the random key-sheet
+ * generator.
  */
 import React from 'react';
 import { render } from 'ink';
@@ -214,6 +215,9 @@ function resolveSpeedMs(): number {
 
 /** animate: render the ink UI; fall back to plain encode when not a TTY. */
 function runAnimate(config: MachineConfig, text: string): void {
+  // Validate --speed even on the non-TTY fallback path: a bad flag value
+  // should fail identically whether or not the animation can actually run.
+  const speedMs = resolveSpeedMs();
   if (!process.stdout.isTTY) {
     process.stderr.write(
       dim('(stdout is not a TTY — cannot animate; encoding plainly)') + '\n',
@@ -229,7 +233,6 @@ function runAnimate(config: MachineConfig, text: string): void {
     fail(err instanceof Error ? err.message : String(err));
   }
 
-  const speedMs = resolveSpeedMs();
   const { unmount, waitUntilExit } = render(
     <AnimatedEnigma
       config={config}
@@ -262,6 +265,8 @@ function runLive(config: MachineConfig): void {
   }
 
   const speedMs = resolveSpeedMs();
+  // exitOnCtrlC: false — LiveEnigma handles Ctrl-C itself so it can print
+  // the session transcript; ink's default handler would exit silently first.
   const { unmount, waitUntilExit } = render(
     <LiveEnigma
       config={config}
@@ -272,6 +277,7 @@ function runLive(config: MachineConfig): void {
         process.stdout.write(`out: ${ciphertext}\n`);
       }}
     />,
+    { exitOnCtrlC: false },
   );
 
   waitUntilExit().then(() => process.exit(0));
@@ -306,8 +312,12 @@ function runRandom(): void {
   if (process.stdout.isTTY) {
     const width = Math.max(...rows.map(([, v]) => v.length), 20);
     const line = '─'.repeat(width + 14);
+    // Pad PLAIN strings, then style whole lines: padEnd on a string that
+    // already contains ANSI codes counts the escape bytes and misaligns the
+    // right border.
+    const title = `│  ${'ENIGMA M3 KEY SHEET'.padEnd(width + 12)}│`;
     process.stdout.write(bold('┌' + line + '┐') + '\n');
-    process.stdout.write(bold('│') + '  ' + bold('ENIGMA M3 KEY SHEET').padEnd(width + 12) + bold('│') + '\n');
+    process.stdout.write(bold(title) + '\n');
     process.stdout.write(bold('├' + line + '┤') + '\n');
     for (const [label, value] of rows) {
       const cell = `  ${label.padEnd(11)}${value}`.padEnd(width + 14);
@@ -325,9 +335,12 @@ function runRandom(): void {
 const COMMANDS = new Set(['help', 'random', 'animate', 'anim', 'live']);
 
 async function main(): Promise<void> {
-  const first = cli.input[0]?.toLowerCase();
-  // A leading token is only a command if it's a known one; otherwise it (and
-  // everything after it) is text to encrypt. Encrypting is the default action.
+  const first = cli.input[0];
+  // A leading token is only a command if it's a known one, matched
+  // CASE-SENSITIVELY: Enigma messages are conventionally uppercase, so
+  // "enigma HELP ME" encrypts the words HELP ME while "enigma help" is the
+  // command. Anything unrecognised (and everything after it) is text to
+  // encrypt — encrypting is the default action.
   const command = first && COMMANDS.has(first) ? first : null;
   const textArgs = command ? cli.input.slice(1) : cli.input;
 
@@ -342,8 +355,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  // live takes NO text argument: type into it interactively.
+  // live takes NO text argument: type into it interactively. Silently
+  // discarding text the user passed would be worse than refusing.
   if (command === 'live') {
+    if (textArgs.length > 0) {
+      fail(
+        `live takes no text — start it and type your message. To animate a fixed text, use: enigma animate "${textArgs.join(' ')}"`,
+      );
+    }
     runLive(buildConfig());
     return;
   }

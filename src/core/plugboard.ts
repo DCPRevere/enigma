@@ -13,12 +13,20 @@ export class Plugboard {
   constructor(pairs: ReadonlyArray<readonly [string, string]> = []) {
     this.map = Array.from({ length: 26 }, (_, i) => i);
     const used = new Set<number>();
-    for (const [a, b] of pairs) {
+    const stored: Array<readonly [string, string]> = [];
+    for (const [rawA, rawB] of pairs) {
+      // Each element must be EXACTLY one letter. toIndex reads only
+      // charCodeAt(0), so without this check 'AB' would silently wire its
+      // first letter and '' (charCodeAt → NaN) would corrupt the map.
+      const a = String(rawA).toUpperCase();
+      const b = String(rawB).toUpperCase();
+      if (!/^[A-Z]$/.test(a) || !/^[A-Z]$/.test(b)) {
+        throw new Error(
+          `Plugboard pair "${rawA}${rawB}" must be two single letters A–Z.`,
+        );
+      }
       const ia = toIndex(a);
       const ib = toIndex(b);
-      if (ia < 0 || ia > 25 || ib < 0 || ib > 25) {
-        throw new Error(`Plugboard pair "${a}${b}" contains a non-letter.`);
-      }
       if (ia === ib) {
         throw new Error(`Plugboard cannot connect a letter to itself: "${a}".`);
       }
@@ -31,8 +39,9 @@ export class Plugboard {
       used.add(ib);
       this.map[ia] = ib;
       this.map[ib] = ia;
+      stored.push([a, b] as const);
     }
-    this.pairs = pairs.map(([a, b]) => [a, b] as const);
+    this.pairs = stored;
   }
 
   /** Swap by index. */

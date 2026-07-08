@@ -125,7 +125,10 @@ export class EnigmaMachine {
       throw new Error(`Rotor ${dupes.join(', ')} used more than once.`);
     }
 
-    const refl = REFLECTORS[(config.reflector || 'B').toUpperCase()];
+    // No fallback here: the reflector is a required field, and silently
+    // defaulting a typo'd/empty value to B would produce a different cipher
+    // than the caller asked for. (The CLI layer supplies its own default.)
+    const refl = REFLECTORS[(config.reflector ?? '').toUpperCase()];
     if (!refl) {
       throw new Error(
         `Unknown reflector "${config.reflector}". Choose from ${Object.keys(REFLECTORS).join(', ')}.`,
@@ -198,10 +201,14 @@ export class EnigmaMachine {
    * Encode a single alphabetic character, advancing the rotors first.
    * Non-letters are returned unchanged and do NOT advance the rotors
    * (matching how an operator would simply not press a key).
+   *
+   * The length check matters: toUpperCase can return MULTIPLE characters
+   * ('ß' → 'SS', 'ﬁ' → 'FI'), which would otherwise slip past the A–Z
+   * range test, encode their first letter, and break reciprocity.
    */
   encodeChar(ch: string): string {
     const upper = ch.toUpperCase();
-    if (upper < 'A' || upper > 'Z') return ch;
+    if (upper.length !== 1 || upper < 'A' || upper > 'Z') return ch;
     this.advance();
     return this.through(toIndex(upper));
   }
@@ -222,7 +229,8 @@ export class EnigmaMachine {
    */
   traceChar(ch: string): Trace {
     const upper = ch.toUpperCase();
-    if (upper < 'A' || upper > 'Z') {
+    // Same multi-char toUpperCase guard as encodeChar ('ß' → 'SS').
+    if (upper.length !== 1 || upper < 'A' || upper > 'Z') {
       return {
         input: ch,
         output: ch,

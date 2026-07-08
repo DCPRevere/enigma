@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { EnigmaMachine, type MachineConfig } from './machine.js';
+import { Plugboard } from './plugboard.js';
 import { ALPHABET } from './constants.js';
 
 /** Convenience: build a fresh machine from a config. */
@@ -294,4 +295,41 @@ test('14. numeric Ringstellung/positions: "01 14 21" ≡ "ANU", separators and p
   assert.throws(() => make({ ...base, rings: '1 14 27' }), /1–26/);
   assert.throws(() => make({ ...base, rings: '1 14' }), /Expected 3 numbers/);
   assert.throws(() => make({ ...base, rings: '1 14 A' }), /all letters .* or all numbers/);
+});
+
+test('15. multi-char toUpperCase chars (ß, ﬁ) pass through, do not step, keep reciprocity', () => {
+  const m = make({ rotors: ['I', 'II', 'III'], reflector: 'B' });
+  assert.equal(m.encodeChar('ß'), 'ß');
+  assert.equal(m.windows, 'AAA'); // rotors must NOT have stepped
+  assert.equal(m.encodeChar('ﬁ'), 'ﬁ');
+  assert.equal(m.windows, 'AAA');
+
+  const t = m.traceChar('ß');
+  assert.equal(t.input, 'ß');
+  assert.equal(t.output, 'ß');
+  assert.equal(t.steps.length, 0);
+  assert.equal(m.windows, 'AAA');
+
+  // Round trip with a ß embedded: reciprocity must survive.
+  const config: MachineConfig = { rotors: ['I', 'II', 'III'], reflector: 'B' };
+  const cipher = make(config).encode('STRAßE');
+  assert.equal(make(config).encode(cipher), 'STRAßE');
+});
+
+test('16. plugboard constructor rejects multi-char/empty elements, uppercases single letters', () => {
+  assert.throws(() => new Plugboard([['AB', 'CD']]), /single letters/);
+  assert.throws(() => new Plugboard([['', 'A']]), /single letters/);
+  assert.throws(() => new Plugboard([['A', 'BC']]), /single letters/);
+
+  const pb = new Plugboard([['a', 'b']]);
+  assert.equal(pb.encodeChar('A'), 'B');
+  assert.equal(pb.encodeChar('B'), 'A');
+  assert.deepEqual(pb.pairs, [['A', 'B']]);
+});
+
+test('17. empty/absent reflector throws instead of silently defaulting to B', () => {
+  assert.throws(
+    () => make({ rotors: ['I', 'II', 'III'], reflector: '' }),
+    /Unknown reflector/,
+  );
 });
