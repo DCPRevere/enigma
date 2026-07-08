@@ -3,13 +3,64 @@ import { Box, Text } from 'ink';
 import { THEME } from './theme.js';
 import { ALPHABET, REFLECTORS, toChar } from '../core/constants.js';
 import LayerMap from './LayerMap.js';
-import type { Trace, TraceLayer } from '../core/machine.js';
+import type { EnigmaMachine, Trace, TraceLayer } from '../core/machine.js';
 
 export interface SignalPathProps {
   /** The full trace for the current character. */
   trace: Trace;
   /** How many steps to show so far (drives the reveal animation). */
   revealedSteps: number;
+  /**
+   * Reflector name ('B'/'C') to draw when the trace carries no steps (the
+   * idle view) — a lit trace names its reflector in its own steps.
+   */
+  reflector?: string;
+}
+
+/**
+ * A synthetic trace showing the machine AS IT STANDS: every layer's current
+ * substitution table with no signal through it. Live mode renders this before
+ * the first keypress (and after backspacing to empty) so the SIGNAL PATH box
+ * never vanishes — the first real key just lights the wires. The wire
+ * endpoint fields are dummies: with `steps` empty nothing is ever lit, so
+ * they are never read.
+ */
+export function idleTrace(machine: EnigmaMachine): Trace {
+  const layers: TraceLayer[] = [
+    {
+      kind: 'plugboard',
+      label: 'Plugboard',
+      window: '',
+      map: Array.from({ length: 26 }, (_, k) => machine.plugboard.forward(k)),
+      forwardIn: 0,
+      forwardOut: 0,
+      returnIn: 0,
+      returnOut: 0,
+      pairs: machine.plugboard.pairs,
+    },
+  ];
+  // Physical order right→left, matching a real trace's layer order.
+  for (let i = machine.rotors.length - 1; i >= 0; i--) {
+    const rotor = machine.rotors[i];
+    layers.push({
+      kind: 'rotor',
+      label: rotor.spec.name,
+      window: rotor.windowChar,
+      map: Array.from({ length: 26 }, (_, k) => rotor.forward(k)),
+      forwardIn: 0,
+      forwardOut: 0,
+      returnIn: 0,
+      returnOut: 0,
+    });
+  }
+  return {
+    input: '',
+    output: '',
+    steps: [],
+    layers,
+    windows: machine.windows,
+    stepped: machine.rotors.map(() => false),
+  };
 }
 
 /**
@@ -103,16 +154,20 @@ const PlugboardPairs: React.FC<{
  * return being the same table read in reverse. Reveal is driven by
  * `revealedSteps`; the most recently revealed wire glows hottest.
  */
-const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
+const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps, reflector }) => {
   const steps = trace.steps;
   const total = steps.length;
   const shown = Math.max(0, Math.min(revealedSteps, total));
   const fullyRevealed = total > 0 && shown >= total;
   // Index of the most recently revealed step (the current, hottest one).
   const currentIndex = shown - 1;
+  // No steps but layers present: the idle "machine as it stands" view (see
+  // idleTrace) — every table drawn, nothing lit.
+  const idle = total === 0;
 
-  // Non-letter: no electrical path.
-  if (total === 0 || trace.layers.length === 0) {
+  // Non-letter: no electrical path. (Only the animate flow gets here — live
+  // mode never hands SignalPath a layerless trace.)
+  if (trace.layers.length === 0) {
     return (
       <Box
         borderStyle="round"
@@ -145,7 +200,7 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
   const reflHot = reflIdx >= 0 && currentIndex === reflIdx;
   // The reflector's fixed wiring, for its full mapping table. Unlike a rotor it
   // never steps, so its window-A wiring IS what it applies every keypress.
-  const reflName = reflStep ? reflStep.label.replace(/^UKW-/, '') : '';
+  const reflName = reflStep ? reflStep.label.replace(/^UKW-/, '') : (reflector ?? '');
   const reflWiring = REFLECTORS[reflName]?.wiring ?? null;
 
   return (
@@ -174,8 +229,13 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
         const returnHot = currentIndex === timing.returnStep;
 
         const title = layer.kind === 'plugboard' ? 'Plugboard' : `Rotor ${layer.label}`;
-        const subtitle =
-          layer.kind === 'plugboard'
+        // Idle: no signal yet, so the wire endpoints are meaningless — show
+        // only the window letter.
+        const subtitle = idle
+          ? layer.kind === 'rotor'
+            ? `window ${layer.window}`
+            : undefined
+          : layer.kind === 'plugboard'
             ? `${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)}`
             : `window ${layer.window}   (${toChar(layer.forwardIn)} ▸ ${toChar(layer.forwardOut)}  back ${toChar(layer.returnIn)} ▸ ${toChar(layer.returnOut)})`;
 
@@ -229,20 +289,26 @@ const SignalPath: React.FC<SignalPathProps> = ({ trace, revealedSteps }) => {
         </Box>
       ) : null}
 
-      {/* Prominent input → output summary. */}
+      {/* Prominent input → output summary (idle: the standing prompt). */}
       <Box marginTop={1}>
-        <Text color={THEME.input} bold>
-          {trace.input}
-        </Text>
-        <Text color={THEME.textDim}>{'  →  '}</Text>
-        {fullyRevealed ? (
-          <Text color={THEME.output} bold backgroundColor={THEME.litBg}>
-            {` ${trace.output} `}
-          </Text>
+        {idle ? (
+          <Text color={THEME.textDim}>press a key…</Text>
         ) : (
-          <Text color={THEME.wireDim} bold>
-            {' · '}
-          </Text>
+          <>
+            <Text color={THEME.input} bold>
+              {trace.input}
+            </Text>
+            <Text color={THEME.textDim}>{'  →  '}</Text>
+            {fullyRevealed ? (
+              <Text color={THEME.output} bold backgroundColor={THEME.litBg}>
+                {` ${trace.output} `}
+              </Text>
+            ) : (
+              <Text color={THEME.wireDim} bold>
+                {' · '}
+              </Text>
+            )}
+          </>
         )}
       </Box>
     </Box>

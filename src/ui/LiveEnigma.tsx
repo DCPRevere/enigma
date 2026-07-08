@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import { THEME } from './theme.js';
 import RotorBank from './RotorBank.js';
-import SignalPath from './SignalPath.js';
+import SignalPath, { idleTrace } from './SignalPath.js';
 import Lampboard from './Lampboard.js';
 import { EnigmaMachine, type MachineConfig, type Trace } from '../core/machine.js';
 
@@ -162,16 +162,27 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
       plaintextRef.current = nextPlain;
       ciphertextRef.current = nextCipher;
 
-      // Recompute a static trace for the last remaining char (no animation).
+      // Recompute a static trace for the last remaining LETTER (no
+      // animation). Trailing non-letters never pressed a key, so — exactly
+      // as when typing them — they leave the signal path showing the last
+      // real keypress rather than blanking it.
       clearTimer();
       let lastTrace: Trace | null = null;
-      if (nextChars.length > 0) {
-        // Replay to get the last char's trace with correct pre-state.
+      let lastLetter = -1;
+      for (let i = nextChars.length - 1; i >= 0; i--) {
+        const u = nextChars[i].toUpperCase();
+        if (u.length === 1 && u >= 'A' && u <= 'Z') {
+          lastLetter = i;
+          break;
+        }
+      }
+      if (lastLetter >= 0) {
+        // Replay to get that letter's trace with correct pre-state.
         const replay = new EnigmaMachine(config);
-        for (let i = 0; i < nextChars.length - 1; i++) {
+        for (let i = 0; i < lastLetter; i++) {
           replay.encodeChar(nextChars[i]);
         }
-        lastTrace = replay.traceChar(nextChars[nextChars.length - 1]);
+        lastTrace = replay.traceChar(nextChars[lastLetter]);
       }
 
       setPlaintext(nextPlain);
@@ -248,6 +259,14 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
 
   const activeIndex = activeRotorIndex(rotorNames, currentStep?.label);
   const reflectorActive = currentStep?.stage === 'reflector';
+  // Nothing typed yet (or backspaced to empty): show the machine's current
+  // tables unlit instead of dropping the SIGNAL PATH box, so the layout
+  // stays put and the first keypress just lights the wires. Built from the
+  // LIVE machine, not initial.machine — after a backspace the live machine
+  // is a fresh rebuild and the original holds stale, already-stepped
+  // positions.
+  const displayTrace =
+    currentTrace ?? (machineRef.current ? idleTrace(machineRef.current) : null);
   const litLamp =
     currentTrace &&
     currentTrace.steps.length > 0 &&
@@ -290,13 +309,13 @@ const LiveEnigma: React.FC<LiveEnigmaProps> = ({
         reflectorActive={reflectorActive}
       />
 
-      {currentTrace && currentTrace.steps.length > 0 ? (
-        <SignalPath trace={currentTrace} revealedSteps={displayRevealed} />
-      ) : (
-        <Box paddingX={1}>
-          <Text color={THEME.textDim}>press a key…</Text>
-        </Box>
-      )}
+      {displayTrace ? (
+        <SignalPath
+          trace={displayTrace}
+          revealedSteps={displayRevealed}
+          reflector={reflectorName}
+        />
+      ) : null}
 
       <Lampboard lit={litLamp} />
 
